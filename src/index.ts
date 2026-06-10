@@ -2,7 +2,16 @@ import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
 import { chat } from './chat/qwenChat'
+import { resolveSearchIds } from './db/carQueries'
 import type OpenAI from 'openai'
+
+// Keep the process alive on unexpected errors instead of crashing
+process.on('uncaughtException', (err) => {
+  console.error('[Server] Uncaught exception (server kept alive):', err)
+})
+process.on('unhandledRejection', (reason) => {
+  console.error('[Server] Unhandled rejection (server kept alive):', reason)
+})
 
 const app = express()
 
@@ -35,9 +44,23 @@ app.post('/chat', async (req, res) => {
 
     const result = await chat(messages, locale)
 
+    let resolvedIds: { brand_id?: number; model_id?: number } = {}
+    if (result.searchArgs) {
+      try {
+        resolvedIds = await resolveSearchIds(
+          result.searchArgs.brand_name as string | undefined,
+          result.searchArgs.model_name as string | undefined
+        )
+      } catch (err) {
+        console.error('[resolveSearchIds] failed:', err)
+      }
+    }
+
     res.json({
       reply: result.reply,
-      filters: result.searchArgs || null,
+      filters: result.searchArgs
+        ? { ...result.searchArgs, ...resolvedIds }
+        : null,
     })
   } catch (err) {
     console.error('Chat error:', err)

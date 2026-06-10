@@ -1,5 +1,5 @@
 import OpenAI from 'openai'
-import { searchCars, getBrands, getCarTypes, getModelsForBrand, EXCHANGE_RATE } from '../db/carQueries'
+import { searchCars, countCars, getBrands, getCarTypes, getModelsForBrand } from '../db/carQueries'
 
 export let lastSearchArgs: Record<string, unknown> | null = null
 
@@ -58,16 +58,14 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
   switch (name) {
     case 'search_cars': {
       lastSearchArgs = args
-      const results = await searchCars(args as Parameters<typeof searchCars>[0])
-      if (results.length === 0) return 'No cars found matching those criteria.'
-      return results
-        .map((r, i) => {
-          const priceUsd = r.price ? Math.round(Number(r.price) / EXCHANGE_RATE) : null
-          const year = r.plate_date ? String(r.plate_date).substring(0, 4) : 'N/A'
-          const price = priceUsd ? `$${priceUsd.toLocaleString()}` : 'Price Negotiable'
-          return `${i + 1}. ${r.display_name} — ${price} | ${year} | ${r.mileage_label || 'N/A'} | ${r.category_type_label || 'N/A'} | car_code: ${r.car_code}`
-        })
-        .join('\n')
+      // Run count query (no LIMIT) to get the true total matching inventory
+      const searchParams = args as Parameters<typeof searchCars>[0]
+      const [, totalCount] = await Promise.all([
+        searchCars({ ...searchParams, limit: 1 }), // lightweight — just validates query
+        countCars(searchParams),
+      ])
+      if (totalCount === 0) return 'No cars found matching those criteria.'
+      return `Found ${totalCount} cars in inventory matching those criteria.`
     }
     case 'get_brands': {
       const brands = await getBrands()
