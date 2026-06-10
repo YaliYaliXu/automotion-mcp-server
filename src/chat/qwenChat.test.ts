@@ -47,7 +47,7 @@ describe('chat()', () => {
       .mockResolvedValueOnce(makeTextResponse('Here are some SUVs.'))
     const result = await chat([{ role: 'user', content: 'Show me SUVs' }], 'en')
     expect(result.reply).toBe('Here are some SUVs.')
-    expect(result.searchArgs).toEqual({ car_type: 'SUV' })
+    expect(result.searchArgs).toEqual({ car_type: 'SUV', locale: 'en' })
   })
 
   it('stops after max iterations', async () => {
