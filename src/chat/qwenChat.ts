@@ -1,5 +1,6 @@
 import OpenAI from 'openai'
 import { toolDefinitions, executeTool } from '../tools/carTools'
+import { getChatClient } from './providers'
 
 const SYSTEM_PROMPT_BASE = `You are an AI car search assistant for AutoMotion Hub, a used car marketplace. Your job is to collect search criteria through a short conversation, then search the inventory and tell the user results are ready.
 
@@ -45,12 +46,10 @@ export interface ChatResult {
 
 export async function chat(
   messages: OpenAI.Chat.ChatCompletionMessageParam[],
-  locale: string
+  locale: string,
+  model?: string
 ): Promise<ChatResult> {
-  const client = new OpenAI({
-    apiKey: process.env.DASHSCOPE_API_KEY,
-    baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  })
+  const { client, model: modelName } = getChatClient(model)
 
   const allMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: 'system', content: buildSystemPrompt(locale) },
@@ -62,7 +61,7 @@ export async function chat(
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     const response = await client.chat.completions.create({
-      model: 'qwen-plus',
+      model: modelName,
       messages: allMessages,
       tools: toolDefinitions,
       tool_choice: 'auto',

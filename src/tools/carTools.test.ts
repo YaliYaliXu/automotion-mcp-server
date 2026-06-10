@@ -7,6 +7,7 @@ jest.mock('../db/carQueries', () => ({
     mileage_label: '5万公里',
     category_type_label: 'Sedan',
   }]),
+  countCars: jest.fn().mockResolvedValue(1),
   getBrands: jest.fn().mockResolvedValue([{ name: '丰田', name_en: 'Toyota' }]),
   getCarTypes: jest.fn().mockResolvedValue(['SUV', 'Sedan']),
   getModelsForBrand: jest.fn().mockResolvedValue([{ name: '凯美瑞', name_en: 'Camry' }]),
@@ -16,9 +17,9 @@ jest.mock('../db/carQueries', () => ({
 import { executeTool } from './carTools'
 
 describe('executeTool', () => {
-  it('search_cars returns formatted results', async () => {
+  it('search_cars returns a result count', async () => {
     const result = await executeTool('search_cars', { car_type: 'SUV' })
-    expect(result).toContain('Toyota Camry')
+    expect(result).toContain('Found 1 cars')
   })
 
   it('get_brands returns brand list', async () => {

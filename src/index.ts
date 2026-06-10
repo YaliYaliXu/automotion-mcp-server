@@ -26,10 +26,11 @@ app.get('/health', (_req, res) => {
 
 app.post('/chat', async (req, res) => {
   try {
-    const { message, history = [], locale = 'en' } = req.body as {
+    const { message, history = [], locale = 'en', model } = req.body as {
       message?: string
       history?: OpenAI.Chat.ChatCompletionMessageParam[]
       locale?: string
+      model?: string
     }
 
     if (!message || typeof message !== 'string') {
@@ -42,7 +43,7 @@ app.post('/chat', async (req, res) => {
       { role: 'user', content: message },
     ]
 
-    const result = await chat(messages, locale)
+    const result = await chat(messages, locale, model)
 
     let resolvedIds: { brand_id?: number; model_id?: number } = {}
     if (result.searchArgs) {
