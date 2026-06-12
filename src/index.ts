@@ -1,8 +1,7 @@
 import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
-import { chat } from './chat/qwenChat'
-import { resolveSearchIds } from './db/carQueries'
+import { handleChatRequest } from './chat/handleChatRequest'
 import type OpenAI from 'openai'
 
 // Keep the process alive on unexpected errors instead of crashing
@@ -43,26 +42,9 @@ app.post('/chat', async (req, res) => {
       { role: 'user', content: message },
     ]
 
-    const result = await chat(messages, locale, model)
+    const { reply, filters, cars } = await handleChatRequest(messages, locale, model)
 
-    let resolvedIds: { brand_id?: number; model_id?: number } = {}
-    if (result.searchArgs) {
-      try {
-        resolvedIds = await resolveSearchIds(
-          result.searchArgs.brand_name as string | undefined,
-          result.searchArgs.model_name as string | undefined
-        )
-      } catch (err) {
-        console.error('[resolveSearchIds] failed:', err)
-      }
-    }
-
-    res.json({
-      reply: result.reply,
-      filters: result.searchArgs
-        ? { ...result.searchArgs, ...resolvedIds }
-        : null,
-    })
+    res.json({ reply, filters, cars })
   } catch (err) {
     console.error('Chat error:', err)
     res.status(500).json({ error: 'Internal server error' })
