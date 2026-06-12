@@ -1,0 +1,272 @@
+import { createHash } from 'crypto'
+import OpenAI from 'openai'
+import { parseSearchTarget, type SearchTarget } from './searchTarget'
+import { searchListings, type ListingHit } from './tavily'
+import { fetchPage, extractCar } from './extract'
+import { scoreCar } from './score'
+import { translateCar, type CarTranslation } from '../translate/deepseek'
+import type { ExtractedCar, ScoreResult } from './types'
+import {
+  getCache,
+  putCache,
+  persistCars,
+  type CarToPersist,
+  type ResultCode,
+  type ExternalCarView,
+} from '../backend/persistClient'
+
+/**
+ * Step 7 of the external-search pipeline: the orchestrator.
+ *
+ * Chains the whole flow into one call:
+ *   parse (1) → cache lookup (6) → search (2) → fetch+extract (3) → score (4)
+ *   → translate (5) → persist + cache (6)
+ *
+ * Returns a normalized {@link CarCard}[] the chat layer renders directly, so
+ * step 8/9 stays a thin wrapper. When make/model are missing the pipeline does
+ * NOT search — it returns `need_more_info` with the next slot to ask for.
+ */
+
+/** How many ranked listing URLs to fetch+extract per search (cost guard). */
+const MAX_LISTINGS = 8
+
+/** A render-ready car for the chat UI, locale-resolved and scored. */
+export interface CarCard {
+  externalCode: string
+  source: string
+  sourceUrl: string
+  /** Localized when a translation exists, else the original (Chinese) value. */
+  name?: string
+  /** CNY as listed; null when not extractable → card shows a Support CTA. */
+  price: number | null
+  mileage?: number
+  modelYear?: number
+  registerDate?: string
+  displacement?: number
+  transmission?: string
+  drivetrain?: string
+  powertrain?: string
+  trim?: string
+  province?: string
+  city?: string
+  coverImage?: string
+  images?: string[]
+  score: number
+  bucket: string
+  /** Specified fields the listing didn't state (drives "not stated" labels). */
+  unstatedFields?: string[]
+}
+
+export type PipelineStatus = 'ok' | 'need_more_info' | 'no_results'
+
+export interface PipelineResult {
+  status: PipelineStatus
+  target: SearchTarget
+  /** Present when status is `need_more_info`: priority-ordered empty slots. */
+  missingSlots?: string[]
+  cars: CarCard[]
+  /** True when the result set was served from the backend cache. */
+  fromCache: boolean
+}
+
+export interface PipelineOptions {
+  /** Chat model for parse/extract (translation is always DeepSeek). */
+  model?: string
+  /** Max listings to fetch+extract (defaults to {@link MAX_LISTINGS}). */
+  maxListings?: number
+  /** Skip the cache read (always run live). */
+  skipCache?: boolean
+}
+
+/** Stable SHA-256 over the resolved target + locale — the cache key. */
+export function computeQueryHash(target: SearchTarget): string {
+  const key = {
+    make: target.make ?? null,
+    model: target.model ?? null,
+    brandId: target.brandId ?? null,
+    modelId: target.modelId ?? null,
+    year: target.year ?? null,
+    displacement: target.displacement ?? null,
+    transmission: target.transmission ?? null,
+    drivetrain: target.drivetrain ?? null,
+    powertrain: target.powertrain ?? null,
+    trim: target.trim ?? null,
+    priceMin: target.priceMin ?? null,
+    priceMax: target.priceMax ?? null,
+    mileageMax: target.mileageMax ?? null,
+    location: target.location ?? null,
+    locale: target.locale,
+  }
+  return createHash('sha256').update(JSON.stringify(key)).digest('hex')
+}
+
+/** Build a render card from a freshly scored + translated car. */
+function cardFromScored(
+  car: ExtractedCar,
+  scoring: ScoreResult,
+  t?: CarTranslation
+): CarCard {
+  return {
+    externalCode: car.externalCode,
+    source: car.source,
+    sourceUrl: car.sourceUrl,
+    name: t?.name ?? car.name,
+    price: car.price ?? null,
+    mileage: car.mileage,
+    modelYear: car.modelYear,
+    registerDate: car.registerDate,
+    displacement: car.displacement,
+    transmission: t?.transmissionLabel ?? car.transmission,
+    drivetrain: t?.drivetrainLabel ?? car.drivetrain,
+    powertrain: t?.powertrainLabel ?? car.powertrain,
+    trim: t?.trimLabel ?? car.trim,
+    province: t?.provinceLabel ?? car.provinceLabel,
+    city: t?.cityLabel ?? car.cityLabel,
+    coverImage: car.coverImage,
+    images: car.images,
+    score: scoring.score,
+    bucket: scoring.bucket,
+    unstatedFields: scoring.unstatedFields.length ? scoring.unstatedFields : undefined,
+  }
+}
+
+/** Parse the images JSON column (stored as a string by the backend). */
+function parseImages(images?: string): string[] | undefined {
+  if (!images) return undefined
+  try {
+    const arr = JSON.parse(images)
+    return Array.isArray(arr) ? arr.filter((u): u is string => typeof u === 'string') : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Build a render card from a cached backend view. */
+function cardFromView(view: ExternalCarView): CarCard {
+  const car = view.car
+  const t = view.translation
+  return {
+    externalCode: car.externalCode,
+    source: car.source ?? '',
+    sourceUrl: car.sourceUrl ?? '',
+    name: t?.name ?? car.name,
+    price: car.price ?? null,
+    mileage: car.mileage,
+    modelYear: car.modelYear,
+    registerDate: car.registerDate,
+    displacement: car.displacement,
+    transmission: t?.transmissionLabel ?? car.transmissionCode,
+    drivetrain: t?.drivetrainLabel ?? car.drivetrainCode,
+    powertrain: t?.powertrainLabel ?? car.powertrainCode,
+    trim: t?.trimLabel ?? car.trimText,
+    province: t?.provinceLabel ?? car.provinceLabel,
+    city: t?.cityLabel ?? car.cityLabel,
+    coverImage: car.coverImage,
+    images: parseImages(car.images),
+    score: view.score ?? 0,
+    bucket: view.bucket ?? 'related',
+  }
+}
+
+/** Fetch + extract one listing; resolves to null on any per-listing failure. */
+async function extractOne(
+  hit: ListingHit,
+  locale: string,
+  model?: string
+): Promise<ExtractedCar | null> {
+  try {
+    const html = await fetchPage(hit.url)
+    return await extractCar(hit, html, locale, model)
+  } catch {
+    return null // a single bad page never sinks the whole search
+  }
+}
+
+/**
+ * Run the full external-search pipeline for a conversation.
+ *
+ * @param messages full chat history (the parser reads the latest intent)
+ * @param locale   target locale for translation + rendering
+ */
+export async function runExternalSearch(
+  messages: OpenAI.Chat.ChatCompletionMessageParam[],
+  locale: string,
+  opts: PipelineOptions = {}
+): Promise<PipelineResult> {
+  const { model, maxListings = MAX_LISTINGS, skipCache = false } = opts
+
+  // 1. Parse the conversation into a structured, dictionary-resolved target.
+  const parsed = await parseSearchTarget(messages, locale, model)
+  const target = parsed.target
+
+  // Not enough to search yet → tell the chat layer which slot to ask for.
+  if (!parsed.ready) {
+    return { status: 'need_more_info', target, missingSlots: parsed.missingSlots, cars: [], fromCache: false }
+  }
+
+  // 6. Cache lookup (resolved target + locale).
+  const queryHash = computeQueryHash(target)
+  if (!skipCache) {
+    const cached = await getCache(queryHash, locale)
+    if (cached && cached.cars.length > 0) {
+      return { status: 'ok', target, cars: cached.cars.map(cardFromView), fromCache: true }
+    }
+  }
+
+  // 2. Web search scoped to the marketplaces.
+  const hits = await searchListings(target)
+  if (hits.length === 0) {
+    return { status: 'no_results', target, cars: [], fromCache: false }
+  }
+
+  // 3. Fetch + extract (parallel, best-effort), then dedupe by external code.
+  const extracted = (
+    await Promise.all(hits.slice(0, maxListings).map((h) => extractOne(h, locale, model)))
+  ).filter((c): c is ExtractedCar => c !== null)
+
+  const byCode = new Map<string, ExtractedCar>()
+  for (const car of extracted) if (!byCode.has(car.externalCode)) byCode.set(car.externalCode, car)
+  const cars = [...byCode.values()]
+  if (cars.length === 0) {
+    return { status: 'no_results', target, cars: [], fromCache: false }
+  }
+
+  // 4. Deterministic scoring, ranked best-first.
+  const scored = cars
+    .map((car) => ({ car, scoring: scoreCar(target, car) }))
+    .sort((a, b) => b.scoring.score - a.scoring.score)
+
+  // 5. Translate each car into the requested locale (DeepSeek).
+  const translations = await Promise.all(
+    scored.map(async ({ car }) => {
+      try {
+        const map = await translateCar(car, [locale], model)
+        return map[locale]
+      } catch {
+        return undefined // fall back to original values on translation failure
+      }
+    })
+  )
+
+  // 6. Persist cars (+ translations) and cache the ranked result set.
+  const toPersist: CarToPersist[] = scored.map(({ car }, i) => ({
+    ...car,
+    rawJson: car,
+    translations: translations[i] ? { [locale]: translations[i] as CarTranslation } : undefined,
+  }))
+  const resultCodes: ResultCode[] = scored.map(({ car, scoring }) => ({
+    externalCode: car.externalCode,
+    score: scoring.score,
+    bucket: scoring.bucket,
+  }))
+
+  try {
+    await persistCars(toPersist)
+    await putCache({ queryHash, locale, normalizedTarget: target, resultCodes })
+  } catch {
+    // Persistence/caching failures must not block returning results to the user.
+  }
+
+  const cards = scored.map(({ car, scoring }, i) => cardFromScored(car, scoring, translations[i]))
+  return { status: 'ok', target, cars: cards, fromCache: false }
+}
