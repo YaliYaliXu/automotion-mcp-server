@@ -6,6 +6,7 @@ jest.mock('./searchTarget', () => ({ parseSearchTarget: jest.fn() }))
 jest.mock('./tavily', () => ({ searchListings: jest.fn() }))
 jest.mock('./extract', () => ({ fetchPage: jest.fn(), extractCar: jest.fn() }))
 jest.mock('../translate/deepseek', () => ({ translateCar: jest.fn() }))
+jest.mock('../translate/glossaryClient', () => ({ fetchGlossary: jest.fn() }))
 jest.mock('../backend/persistClient', () => ({
   getCache: jest.fn(),
   putCache: jest.fn(),
@@ -16,6 +17,7 @@ import { parseSearchTarget } from './searchTarget'
 import { searchListings } from './tavily'
 import { fetchPage, extractCar } from './extract'
 import { translateCar } from '../translate/deepseek'
+import { fetchGlossary } from '../translate/glossaryClient'
 import { getCache, putCache, persistCars } from '../backend/persistClient'
 
 const mocked = <T extends (...a: never[]) => unknown>(fn: T) => fn as unknown as jest.Mock
@@ -52,6 +54,7 @@ beforeEach(() => {
   mocked(persistCars).mockResolvedValue(1)
   mocked(fetchPage).mockResolvedValue('<html>listing</html>')
   mocked(translateCar).mockResolvedValue({})
+  mocked(fetchGlossary).mockResolvedValue({})
 })
 
 describe('computeQueryHash', () => {

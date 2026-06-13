@@ -97,4 +97,23 @@ describe('translateCar', () => {
     const out = await translateCar(car(), ['en'])
     expect(out).toEqual({})
   })
+
+  it('injects only glossary terms present in the source text', async () => {
+    mockCreate.mockResolvedValueOnce(makeTranslations([{ locale: 'en', name: 'x' }]))
+    const glossary = {
+      豪华版: 'Luxury Edition', // present in source name/trim → injected
+      自动挡: 'Automatic',       // absent from source → not injected
+    }
+    await translateCar(car(), ['en'], undefined, glossary)
+    const prompt = mockCreate.mock.calls[0][0].messages[1].content as string
+    expect(prompt).toContain('豪华版 → Luxury Edition')
+    expect(prompt).not.toContain('自动挡')
+  })
+
+  it('omits the glossary block when no terms match', async () => {
+    mockCreate.mockResolvedValueOnce(makeTranslations([{ locale: 'en', name: 'x' }]))
+    await translateCar(car(), ['en'], undefined, { 自动挡: 'Automatic' })
+    const prompt = mockCreate.mock.calls[0][0].messages[1].content as string
+    expect(prompt).not.toContain('Authoritative glossary')
+  })
 })
