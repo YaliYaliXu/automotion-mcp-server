@@ -31,6 +31,24 @@ export interface CarTranslation {
   cityLabel?: string
 }
 
+/**
+ * Pick the glossary entries whose source term actually appears in the car's
+ * source text, so the prompt only carries relevant hints (not the whole map).
+ * Returns CN→target pairs ordered longest-source-first (the map already arrives
+ * in that order from the backend) so multi-word terms win over substrings.
+ */
+function relevantGlossary(
+  src: Record<string, string>,
+  glossary: Record<string, string>
+): Array<[string, string]> {
+  const haystack = Object.values(src).join('\n')
+  const pairs: Array<[string, string]> = []
+  for (const [source, target] of Object.entries(glossary)) {
+    if (source && target && haystack.includes(source)) pairs.push([source, target])
+  }
+  return pairs
+}
+
 /** Source fields worth translating, in a stable shape for the prompt. */
 function sourceFields(car: ExtractedCar): Record<string, string> {
   const src: Record<string, string> = {}
@@ -115,7 +133,8 @@ export function needsTranslation(car: ExtractedCar, storedHash?: string): boolea
 export async function translateCar(
   car: ExtractedCar,
   locales: readonly string[] = SUPPORTED_LOCALES,
-  model?: string
+  model?: string,
+  glossary: Record<string, string> = {}
 ): Promise<Record<string, CarTranslation>> {
   const src = sourceFields(car)
   if (Object.keys(src).length === 0 || locales.length === 0) return {}
@@ -123,6 +142,16 @@ export async function translateCar(
   // model param accepted for symmetry, but translation is pinned to DeepSeek.
   void model
   const { client, model: modelName } = getChatClient(TRANSLATION_PROVIDER)
+
+  // Inject only the glossary terms present in the source text as an
+  // authoritative reference, so external translations match the catalog.
+  const hints = relevantGlossary(src, glossary)
+  const glossaryBlock =
+    hints.length > 0
+      ? '\n\nAuthoritative glossary — when a source term below appears, you MUST use the given ' +
+        'translation for it verbatim (locked catalog terms; do not paraphrase):\n' +
+        hints.map(([s, target]) => `  ${s} → ${target}`).join('\n')
+      : ''
 
   const response = await client.chat.completions.create({
     model: modelName,
@@ -137,7 +166,8 @@ export async function translateCar(
         role: 'user',
         content:
           `Target locales: ${locales.join(', ')}\n\n` +
-          `Source fields (JSON):\n${JSON.stringify(src, null, 2)}`,
+          `Source fields (JSON):\n${JSON.stringify(src, null, 2)}` +
+          glossaryBlock,
       },
     ],
     tools: [TRANSLATE_TOOL],

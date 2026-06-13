@@ -5,6 +5,7 @@ import { searchListings, type ListingHit } from './tavily'
 import { fetchPage, extractCar } from './extract'
 import { scoreCar } from './score'
 import { translateCar, type CarTranslation } from '../translate/deepseek'
+import { fetchGlossary } from '../translate/glossaryClient'
 import type { ExtractedCar, ScoreResult } from './types'
 import {
   getCache,
@@ -236,11 +237,14 @@ export async function runExternalSearch(
     .map((car) => ({ car, scoring: scoreCar(target, car) }))
     .sort((a, b) => b.scoring.score - a.scoring.score)
 
-  // 5. Translate each car into the requested locale (DeepSeek).
+  // 5. Translate each car into the requested locale (DeepSeek). Fetch the shared
+  //    glossary once and pass it to every car so locked catalog terms stay
+  //    consistent; fetchGlossary swallows its own errors → {} on failure.
+  const glossary = await fetchGlossary(locale)
   const translations = await Promise.all(
     scored.map(async ({ car }) => {
       try {
-        const map = await translateCar(car, [locale], model)
+        const map = await translateCar(car, [locale], model, glossary)
         return map[locale]
       } catch {
         return undefined // fall back to original values on translation failure
