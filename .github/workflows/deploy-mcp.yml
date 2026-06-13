@@ -43,6 +43,11 @@ jobs:
               --restart always \
               -e PORT=3001 \
               -e DASHSCOPE_API_KEY='${{ secrets.DASHSCOPE_API_KEY }}' \
+              -e DEEPSEEK_API_KEY='${{ secrets.DEEPSEEK_API_KEY }}' \
+              -e TAVILY_API_KEY='${{ secrets.TAVILY_API_KEY }}' \
+              -e EXTERNAL_SEARCH_ENABLED=true \
+              -e BACKEND_BASE_URL='http://localhost:8888/api' \
+              -e INTERNAL_API_KEY='${{ secrets.INTERNAL_API_KEY }}' \
               -e DB_HOST='${{ secrets.DB_HOST }}' \
               -e DB_PORT='${{ secrets.DB_PORT }}' \
               -e DB_NAME='${{ secrets.DB_NAME }}' \
