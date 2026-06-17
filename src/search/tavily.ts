@@ -13,7 +13,7 @@ import type { SearchTarget } from './searchTarget'
 const TAVILY_ENDPOINT = 'https://api.tavily.com/search'
 
 /** Marketplaces we search. Tavily `include_domains` matches subdomains too. */
-export const SEARCH_DOMAINS = ['guazi.com', 'dongchedi.com'] as const
+export const SEARCH_DOMAINS = ['guazi.com', 'dongchedi.com', 'che168.com', 'yutangkeji.com'] as const
 
 export interface ListingHit {
   url: string
