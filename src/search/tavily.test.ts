@@ -1,4 +1,11 @@
-import { buildQuery, searchListings, isListingUrl, TavilyNotConfiguredError, SEARCH_DOMAINS } from './tavily'
+import {
+  buildQuery,
+  searchListings,
+  isListingUrl,
+  isChineseListing,
+  TavilyNotConfiguredError,
+  SEARCH_DOMAINS,
+} from './tavily'
 import type { SearchTarget } from './searchTarget'
 
 const target = (over: Partial<SearchTarget> = {}): SearchTarget => ({
@@ -49,6 +56,24 @@ describe('isListingUrl', () => {
   })
 })
 
+describe('isChineseListing', () => {
+  it('accepts Chinese marketplace hosts', () => {
+    expect(isChineseListing('https://www.guazi.com/bj/12345x.htm')).toBe(true)
+    expect(isChineseListing('https://www.dongchedi.com/usedcar/456')).toBe(true)
+    expect(isChineseListing('https://pcm.che168.com/cardetail/index?infoid=52341987')).toBe(true)
+  })
+
+  it('rejects English / export mirror hosts and paths', () => {
+    expect(isChineseListing('https://en.guazi.com/car/123')).toBe(false)
+    expect(isChineseListing('https://global.che168.com/detail/52341987')).toBe(false)
+    expect(isChineseListing('https://www.che168.com/en/detail/52341987')).toBe(false)
+  })
+
+  it('rejects malformed URLs', () => {
+    expect(isChineseListing('not a url')).toBe(false)
+  })
+})
+
 describe('searchListings', () => {
   const ORIGINAL_KEY = process.env.TAVILY_API_KEY
   let fetchSpy: jest.SpyInstance
@@ -83,13 +108,13 @@ describe('searchListings', () => {
   it('maps results and infers the source from the URL host', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
       results: [
-        { url: 'https://en.guazi.com/car/123', title: 'Toyota Wildlander', content: 'snippet a' },
+        { url: 'https://www.guazi.com/bj/123x.htm', title: 'Toyota Wildlander', content: 'snippet a' },
         { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander 2022', content: 'snippet b' },
       ],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(2)
-    expect(hits[0]).toMatchObject({ url: 'https://en.guazi.com/car/123', source: 'guazi', snippet: 'snippet a' })
+    expect(hits[0]).toMatchObject({ url: 'https://www.guazi.com/bj/123x.htm', source: 'guazi', snippet: 'snippet a' })
     expect(hits[1].source).toBe('dongchedi')
   })
 
@@ -108,11 +133,11 @@ describe('searchListings', () => {
 
   it('drops results without a URL', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
-      results: [{ title: 'no url', content: 'x' }, { url: 'https://en.guazi.com/car/9' }],
+      results: [{ title: 'no url', content: 'x' }, { url: 'https://www.guazi.com/bj/9x.htm' }],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(1)
-    expect(hits[0].url).toBe('https://en.guazi.com/car/9')
+    expect(hits[0].url).toBe('https://www.guazi.com/bj/9x.htm')
   })
 
   it('throws on a non-OK response', async () => {

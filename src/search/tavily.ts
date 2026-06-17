@@ -89,6 +89,32 @@ const NON_LISTING_PATTERNS = [
 const SEARCH_QUERY_KEYS = ['brandid', 'seriesid', 'price', 'minprice', 'maxprice', 'page', 'sort'] as const
 
 /**
+ * English/export mirror host labels and path prefixes. We want the Chinese
+ * marketplaces (deep inventory) only — `en.guazi.com` / `global.che168.com`
+ * are thin export portals that often return zero stock. Restricting to the
+ * Chinese sites keeps results real (extraction handles Chinese page text).
+ */
+const NON_CHINESE_HOST_LABELS = ['en', 'global', 'intl', 'international', 'eng']
+const NON_CHINESE_PATH_PREFIXES = ['/en/', '/en-', '/global/', '/intl/']
+
+/**
+ * Is this URL on a Chinese marketplace site (not an English/export mirror)?
+ */
+export function isChineseListing(url: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  const firstLabel = parsed.hostname.toLowerCase().split('.')[0]
+  if (NON_CHINESE_HOST_LABELS.includes(firstLabel)) return false
+  const path = parsed.pathname.toLowerCase()
+  if (NON_CHINESE_PATH_PREFIXES.some((p) => path.startsWith(p))) return false
+  return true
+}
+
+/**
  * Is this URL plausibly a single car-detail/listing page (vs. a forum thread,
  * article, or search-results page)? Conservative: rejects only clearly-bad
  * shapes so we don't drop real listings we haven't catalogued.
@@ -169,8 +195,9 @@ export async function searchListings(
 
   return results
     .filter((r): r is TavilyResult & { url: string } => typeof r.url === 'string' && r.url.length > 0)
-    // Keep only plausible car-detail pages — skip forum/article/search results.
-    .filter((r) => isListingUrl(r.url))
+    // Keep only plausible car-detail pages on the Chinese marketplaces —
+    // skip forum/article/search results and English/export mirrors.
+    .filter((r) => isListingUrl(r.url) && isChineseListing(r.url))
     .map((r) => ({
       url: r.url,
       title: r.title ?? '',
