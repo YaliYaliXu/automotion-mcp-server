@@ -122,6 +122,37 @@ describe('runExternalSearch', () => {
     expect(res.cars).toHaveLength(1)
   })
 
+  it('drops off-brand cars that fail the make/model gate, keeping on-brand ones', async () => {
+    mocked(parseSearchTarget).mockResolvedValue(parseResult())
+    mocked(searchListings).mockResolvedValue([
+      { url: 'https://en.guazi.com/car/1', title: 't1', snippet: '', source: 'guazi' },
+      { url: 'https://en.guazi.com/car/2', title: 't2', snippet: '', source: 'guazi' },
+    ])
+    mocked(extractCar)
+      .mockResolvedValueOnce(
+        extracted({ externalCode: 'guazi:1', make: 'Mercedes-Benz', model: 'GLC', name: 'Mercedes-Benz GLC 2022' })
+      ) // off-brand → gate fails → dropped
+      .mockResolvedValueOnce(extracted({ externalCode: 'guazi:2' })) // on-brand → kept
+    const res = await runExternalSearch(messages, 'en')
+    expect(res.status).toBe('ok')
+    expect(res.cars).toHaveLength(1)
+    expect(res.cars[0].externalCode).toBe('guazi:2')
+  })
+
+  it('returns no_results when every car fails the make/model gate', async () => {
+    mocked(parseSearchTarget).mockResolvedValue(parseResult())
+    mocked(searchListings).mockResolvedValue([
+      { url: 'https://en.guazi.com/car/1', title: 't', snippet: '', source: 'guazi' },
+    ])
+    mocked(extractCar).mockResolvedValueOnce(
+      extracted({ externalCode: 'guazi:1', make: 'Mercedes-Benz', model: 'GLC', name: 'Mercedes-Benz GLC' })
+    )
+    const res = await runExternalSearch(messages, 'en')
+    expect(res.status).toBe('no_results')
+    expect(res.cars).toHaveLength(0)
+    expect(persistCars).not.toHaveBeenCalled()
+  })
+
   it('returns no_results when search yields nothing', async () => {
     mocked(parseSearchTarget).mockResolvedValue(parseResult())
     mocked(searchListings).mockResolvedValue([])

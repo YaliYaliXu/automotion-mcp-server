@@ -1,4 +1,4 @@
-import { buildQuery, searchListings, TavilyNotConfiguredError, SEARCH_DOMAINS } from './tavily'
+import { buildQuery, searchListings, isListingUrl, TavilyNotConfiguredError, SEARCH_DOMAINS } from './tavily'
 import type { SearchTarget } from './searchTarget'
 
 const target = (over: Partial<SearchTarget> = {}): SearchTarget => ({
@@ -21,6 +21,31 @@ describe('buildQuery', () => {
   it('omits unspecified fields', () => {
     const q = buildQuery(target())
     expect(q).not.toContain('undefined')
+  })
+})
+
+describe('isListingUrl', () => {
+  it('accepts real car-detail pages', () => {
+    expect(isListingUrl('https://en.guazi.com/car/123')).toBe(true)
+    expect(isListingUrl('https://www.dongchedi.com/usedcar/456')).toBe(true)
+    expect(isListingUrl('https://www.che168.com/dealer/12/345678.html')).toBe(true)
+    expect(isListingUrl('https://pcm.che168.com/cardetail/index?infoid=52341987')).toBe(true)
+  })
+
+  it('rejects forum / UGC / editorial pages', () => {
+    expect(isListingUrl('https://www.dongchedi.com/tag/ugc/11215344')).toBe(false)
+    expect(isListingUrl('https://www.dongchedi.com/article/7398')).toBe(false)
+    expect(isListingUrl('https://www.dongchedi.com/video/7398')).toBe(false)
+    expect(isListingUrl('https://www.dongchedi.com/community/abc')).toBe(false)
+  })
+
+  it('rejects search / filter result pages', () => {
+    expect(isListingUrl('https://en.guazi.com/buy?brandId=1198&price=0,2000&page=1')).toBe(false)
+    expect(isListingUrl('https://www.che168.com/china/a0_0msdgscncgpi1ltocsp1exx0/?seriesId=5')).toBe(false)
+  })
+
+  it('rejects malformed URLs', () => {
+    expect(isListingUrl('not a url')).toBe(false)
   })
 })
 
@@ -66,6 +91,19 @@ describe('searchListings', () => {
     expect(hits).toHaveLength(2)
     expect(hits[0]).toMatchObject({ url: 'https://en.guazi.com/car/123', source: 'guazi', snippet: 'snippet a' })
     expect(hits[1].source).toBe('dongchedi')
+  })
+
+  it('drops forum and search-result URLs, keeping detail pages', async () => {
+    fetchSpy.mockResolvedValueOnce(okResponse({
+      results: [
+        { url: 'https://www.dongchedi.com/tag/ugc/11215344', title: 'forum thread', content: '' },
+        { url: 'https://en.guazi.com/buy?brandId=1198&price=0,2000', title: 'search page', content: '' },
+        { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander', content: 'ok' },
+      ],
+    }))
+    const hits = await searchListings(target())
+    expect(hits).toHaveLength(1)
+    expect(hits[0].url).toBe('https://www.dongchedi.com/usedcar/456')
   })
 
   it('drops results without a URL', async () => {
