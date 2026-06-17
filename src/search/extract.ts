@@ -94,17 +94,34 @@ export function htmlToText(html: string): string {
   return text.length > MAX_TEXT_CHARS ? text.slice(0, MAX_TEXT_CHARS) : text
 }
 
+/** Query-param keys that carry the listing id on some marketplaces. */
+const ID_QUERY_PARAMS = ['infoid', 'carid', 'cid', 'id']
+
 /** Derive the dedupe key "source:listingId" from a listing URL. */
 export function deriveExternalCode(url: string, source: string): string {
   let id = ''
   try {
-    const path = new URL(url).pathname
-    const nums = path.match(/\d{4,}/g) // listing ids are long numbers
-    if (nums && nums.length > 0) {
-      id = nums[nums.length - 1]
-    } else {
-      const segs = path.split('/').filter(Boolean)
-      id = segs[segs.length - 1] || ''
+    const parsed = new URL(url)
+    // 1. Prefer a listing id carried in a query param (e.g. che168 ?infoid=...),
+    //    since the path can hold unrelated numbers (e.g. a /2023/ year segment).
+    for (const key of ID_QUERY_PARAMS) {
+      const v = parsed.searchParams.get(key)
+      const m = v?.match(/\d{4,}/)
+      if (m) {
+        id = m[0]
+        break
+      }
+    }
+    // 2. Otherwise pull the longest numeric id from the path.
+    if (!id) {
+      const path = parsed.pathname
+      const nums = path.match(/\d{4,}/g) // listing ids are long numbers
+      if (nums && nums.length > 0) {
+        id = nums[nums.length - 1]
+      } else {
+        const segs = path.split('/').filter(Boolean)
+        id = segs[segs.length - 1] || ''
+      }
     }
   } catch {
     id = ''

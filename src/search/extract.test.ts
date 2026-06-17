@@ -48,6 +48,17 @@ describe('deriveExternalCode', () => {
     expect(deriveExternalCode('https://www.dongchedi.com/usedcar/987654', 'dongchedi')).toBe('dongchedi:987654')
   })
 
+  it('reads the listing id from a query param, ignoring path year segments (che168)', () => {
+    // ZH detail URL: id is in ?infoid=, and the path has an unrelated /2023/ year.
+    expect(
+      deriveExternalCode('https://pcm.che168.com/2023/cardetail_rn/index?infoid=52341987', 'che168')
+    ).toBe('che168:52341987')
+    // EN detail URL: id is in the path.
+    expect(
+      deriveExternalCode('https://global.che168.com/en/detail/52341987', 'che168')
+    ).toBe('che168:52341987')
+  })
+
   it('falls back to a stable hash when no id is present', () => {
     const a = deriveExternalCode('https://en.guazi.com/listing', 'guazi')
     const b = deriveExternalCode('https://en.guazi.com/listing', 'guazi')
