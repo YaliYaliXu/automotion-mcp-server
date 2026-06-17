@@ -232,10 +232,16 @@ export async function runExternalSearch(
     return { status: 'no_results', target, cars: [], fromCache: false }
   }
 
-  // 4. Deterministic scoring, ranked best-first.
+  // 4. Deterministic scoring, ranked best-first. Drop cars that fail the
+  //    make/model hard gate (e.g. a Benz surfacing for a BMW query) so the
+  //    user never sees off-brand results — even labeled "Related".
   const scored = cars
     .map((car) => ({ car, scoring: scoreCar(target, car) }))
+    .filter(({ scoring }) => scoring.gatePassed)
     .sort((a, b) => b.scoring.score - a.scoring.score)
+  if (scored.length === 0) {
+    return { status: 'no_results', target, cars: [], fromCache: false }
+  }
 
   // 5. Translate each car into the requested locale (DeepSeek). Fetch the shared
   //    glossary once and pass it to every car so locked catalog terms stay

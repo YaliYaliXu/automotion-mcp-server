@@ -54,6 +54,60 @@ export function buildQuery(target: SearchTarget): string {
   return parts.join(' ')
 }
 
+/**
+ * Path fragments that signal a NON-listing page: forum/UGC threads, editorial
+ * articles, videos, Q&A, reviews, help/about. Tavily happily ranks these (e.g.
+ * `dongchedi.com/tag/ugc/11215344` is a brake-noise discussion, not a car for
+ * sale), so we drop them before attempting extraction.
+ */
+const NON_LISTING_PATTERNS = [
+  '/ugc/',
+  '/tag/',
+  '/community',
+  '/forum',
+  '/topic/',
+  '/article',
+  '/news',
+  '/video',
+  '/live',
+  '/zhibo', // 直播 (livestream)
+  '/wenda', // 问答 (Q&A)
+  '/word/',
+  '/koubei', // 口碑 (owner reviews)
+  '/review',
+  '/help',
+  '/about',
+  '/search',
+] as const
+
+/**
+ * Query-param keys that mark a search/filter RESULT page (many cars or none),
+ * as opposed to a single car-detail page — e.g. Guazi's
+ * `?brandId=1198&price=0,2000&page=1`. che168's detail `?infoid=` is NOT here,
+ * so detail pages with an id param still pass.
+ */
+const SEARCH_QUERY_KEYS = ['brandid', 'seriesid', 'price', 'minprice', 'maxprice', 'page', 'sort'] as const
+
+/**
+ * Is this URL plausibly a single car-detail/listing page (vs. a forum thread,
+ * article, or search-results page)? Conservative: rejects only clearly-bad
+ * shapes so we don't drop real listings we haven't catalogued.
+ */
+export function isListingUrl(url: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  const path = parsed.pathname.toLowerCase()
+  if (NON_LISTING_PATTERNS.some((p) => path.includes(p))) return false
+  for (const key of parsed.searchParams.keys()) {
+    if ((SEARCH_QUERY_KEYS as readonly string[]).includes(key.toLowerCase())) return false
+  }
+  return true
+}
+
 /** Infer the marketplace name from a result URL's host. */
 function sourceFromUrl(url: string): string {
   let host: string
@@ -115,6 +169,8 @@ export async function searchListings(
 
   return results
     .filter((r): r is TavilyResult & { url: string } => typeof r.url === 'string' && r.url.length > 0)
+    // Keep only plausible car-detail pages — skip forum/article/search results.
+    .filter((r) => isListingUrl(r.url))
     .map((r) => ({
       url: r.url,
       title: r.title ?? '',
