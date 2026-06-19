@@ -53,6 +53,7 @@ describe('isListingUrl', () => {
     expect(isListingUrl('https://www.dongchedi.com/usedcar/456')).toBe(true)
     expect(isListingUrl('https://www.che168.com/dealer/12/345678.html')).toBe(true)
     expect(isListingUrl('https://pcm.che168.com/cardetail/index?infoid=52341987')).toBe(true)
+    expect(isListingUrl('https://www.seekauto.com/zh/car/detail/SC683393C1LNB')).toBe(true)
   })
 
   it('rejects forum / UGC / editorial / profile pages', () => {
@@ -84,12 +85,14 @@ describe('isChineseListing', () => {
     expect(isChineseListing('https://www.guazi.com/bj/12345x.htm')).toBe(true)
     expect(isChineseListing('https://www.dongchedi.com/usedcar/456')).toBe(true)
     expect(isChineseListing('https://pcm.che168.com/cardetail/index?infoid=52341987')).toBe(true)
+    expect(isChineseListing('https://www.seekauto.com/zh/car/detail/SC683393C1LNB')).toBe(true)
   })
 
   it('rejects English / export mirror hosts and paths', () => {
     expect(isChineseListing('https://en.guazi.com/car/123')).toBe(false)
     expect(isChineseListing('https://global.che168.com/detail/52341987')).toBe(false)
     expect(isChineseListing('https://www.che168.com/en/detail/52341987')).toBe(false)
+    expect(isChineseListing('https://www.seekauto.com/en/car/detail/SC683393C1LNB')).toBe(false)
   })
 
   it('rejects malformed URLs', () => {
@@ -131,13 +134,13 @@ describe('searchListings', () => {
   it('maps results and infers the source from the URL host', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
       results: [
-        { url: 'https://www.guazi.com/bj/123x.htm', title: 'Toyota Wildlander', content: 'snippet a' },
+        { url: 'https://www.seekauto.com/zh/car/detail/SC683393C1LNB', title: 'Toyota Wildlander', content: 'snippet a' },
         { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander 2022', content: 'snippet b' },
       ],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(2)
-    expect(hits[0]).toMatchObject({ url: 'https://www.guazi.com/bj/123x.htm', source: 'guazi', snippet: 'snippet a' })
+    expect(hits[0]).toMatchObject({ url: 'https://www.seekauto.com/zh/car/detail/SC683393C1LNB', source: 'seekauto', snippet: 'snippet a' })
     expect(hits[1].source).toBe('dongchedi')
   })
 

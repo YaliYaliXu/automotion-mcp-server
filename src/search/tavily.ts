@@ -12,8 +12,12 @@ import type { SearchTarget } from './searchTarget'
 
 const TAVILY_ENDPOINT = 'https://api.tavily.com/search'
 
-/** Marketplaces we search. Tavily `include_domains` matches subdomains too. */
-export const SEARCH_DOMAINS = ['guazi.com', 'dongchedi.com', 'che168.com', 'yutangkeji.com'] as const
+/**
+ * Marketplaces we search. Tavily `include_domains` matches subdomains too.
+ * seekauto.com serves the same car at /en and /zh; isChineseListing keeps the
+ * /zh detail pages (Chinese inventory) and drops the thin /en mirror.
+ */
+export const SEARCH_DOMAINS = ['dongchedi.com', 'che168.com', 'yutangkeji.com', 'seekauto.com'] as const
 
 export interface ListingHit {
   url: string
