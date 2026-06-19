@@ -270,6 +270,11 @@ export async function getModelsForBrand(brand_name: string): Promise<ModelRow[]>
 export interface ResolvedIds {
   brand_id?: number
   model_id?: number
+  /** Canonical Chinese brand name (am_sys_brand.name) — used to build a
+   *  Chinese-language web-search query that hits the real Chinese marketplaces. */
+  brand_name_zh?: string
+  /** Canonical Chinese model name (am_sys_series_model.name). */
+  model_name_zh?: string
 }
 
 export async function resolveSearchIds(
@@ -280,21 +285,22 @@ export async function resolveSearchIds(
 
   if (brand_name) {
     const [rows] = await pool.query(
-      `SELECT brand_id FROM am_sys_brand
+      `SELECT brand_id, name FROM am_sys_brand
        WHERE name COLLATE utf8mb4_unicode_ci LIKE ?
           OR name_en COLLATE utf8mb4_unicode_ci LIKE ?
        LIMIT 1`,
       [`%${brand_name}%`, `%${brand_name}%`]
     )
-    const brandRows = rows as { brand_id: number }[]
+    const brandRows = rows as { brand_id: number; name: string }[]
     if (brandRows.length > 0) {
       result.brand_id = brandRows[0].brand_id
+      if (brandRows[0].name) result.brand_name_zh = brandRows[0].name
     }
   }
 
   if (model_name && result.brand_id) {
     const [rows] = await pool.query(
-      `SELECT m.model_id
+      `SELECT m.model_id, m.name
        FROM am_sys_series_model m
        INNER JOIN am_sys_brand_series bs ON m.series_id = bs.series_id
        WHERE bs.brand_id = ?
@@ -302,9 +308,10 @@ export async function resolveSearchIds(
        LIMIT 1`,
       [result.brand_id, `%${model_name}%`, `%${model_name}%`]
     )
-    const modelRows = rows as { model_id: number }[]
+    const modelRows = rows as { model_id: number; name: string }[]
     if (modelRows.length > 0) {
       result.model_id = modelRows[0].model_id
+      if (modelRows[0].name) result.model_name_zh = modelRows[0].name
     }
   }
 
