@@ -23,6 +23,11 @@ export interface SearchTarget {
   brandId?: number
   /** Resolved dictionary id for model, if it matched am_sys_series_model. */
   modelId?: number
+  /** Canonical Chinese brand name from the dictionary, when resolved. Used to
+   *  build a Chinese-language Tavily query that hits the real Chinese sites. */
+  makeZh?: string
+  /** Canonical Chinese model name from the dictionary, when resolved. */
+  modelZh?: string
   /** Model year (年款), the value scoring matches on. NOT registration year. */
   year?: number
   /** Engine displacement in litres, e.g. 2.0. */
@@ -185,6 +190,8 @@ export async function parseSearchTarget(
       const ids = await resolveSearchIds(target.make, target.model)
       if (ids.brand_id !== undefined) target.brandId = ids.brand_id
       if (ids.model_id !== undefined) target.modelId = ids.model_id
+      if (ids.brand_name_zh) target.makeZh = ids.brand_name_zh
+      if (ids.model_name_zh) target.modelZh = ids.model_name_zh
     } catch {
       // dictionary lookup is best-effort; ignore failures
     }

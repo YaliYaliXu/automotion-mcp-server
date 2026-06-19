@@ -37,11 +37,22 @@ export class TavilyNotConfiguredError extends Error {
   }
 }
 
-/** Build a natural-language query string from the structured target. */
+/**
+ * Build a natural-language query string from the structured target.
+ *
+ * Prefers the canonical Chinese make/model (resolved from the dictionary) when
+ * available: an all-Chinese query makes Tavily rank the real Chinese
+ * marketplaces (www.guazi.com, che168, dongchedi) instead of the thin English
+ * export mirrors (en.guazi.com) that an English query surfaces.
+ */
 export function buildQuery(target: SearchTarget): string {
+  const make = target.makeZh ?? target.make
+  const model = target.modelZh ?? target.model
+  const usingChinese = Boolean(target.makeZh || target.modelZh)
+
   const parts: string[] = []
-  if (target.make) parts.push(target.make)
-  if (target.model) parts.push(target.model)
+  if (make) parts.push(make)
+  if (model) parts.push(model)
   if (target.year) parts.push(String(target.year))
   if (target.displacement) parts.push(`${target.displacement}L`)
   if (target.transmission) parts.push(target.transmission)
@@ -49,8 +60,9 @@ export function buildQuery(target: SearchTarget): string {
   if (target.powertrain) parts.push(target.powertrain)
   if (target.trim) parts.push(target.trim)
   if (target.location) parts.push(target.location)
-  // Bias toward used-car listing pages (both EN and ZH phrasings).
-  parts.push('used car 二手车')
+  // Used-car bias. Keep it Chinese-only when we have a Chinese make/model so
+  // Tavily stays on the Chinese sites; otherwise include both phrasings.
+  parts.push(usingChinese ? '二手车' : 'used car 二手车')
   return parts.join(' ')
 }
 
@@ -63,6 +75,7 @@ export function buildQuery(target: SearchTarget): string {
 const NON_LISTING_PATTERNS = [
   '/ugc/',
   '/tag/',
+  '/pgc/', // 专业生产内容 (editorial)
   '/community',
   '/forum',
   '/topic/',
@@ -75,6 +88,7 @@ const NON_LISTING_PATTERNS = [
   '/word/',
   '/koubei', // 口碑 (owner reviews)
   '/review',
+  '/user/', // author / dealer profile pages
   '/help',
   '/about',
   '/search',
@@ -89,6 +103,32 @@ const NON_LISTING_PATTERNS = [
 const SEARCH_QUERY_KEYS = ['brandid', 'seriesid', 'price', 'minprice', 'maxprice', 'page', 'sort'] as const
 
 /**
+ * English/export mirror host labels and path prefixes. We want the Chinese
+ * marketplaces (deep inventory) only — `en.guazi.com` / `global.che168.com`
+ * are thin export portals that often return zero stock. Restricting to the
+ * Chinese sites keeps results real (extraction handles Chinese page text).
+ */
+const NON_CHINESE_HOST_LABELS = ['en', 'global', 'intl', 'international', 'eng']
+const NON_CHINESE_PATH_PREFIXES = ['/en/', '/en-', '/global/', '/intl/']
+
+/**
+ * Is this URL on a Chinese marketplace site (not an English/export mirror)?
+ */
+export function isChineseListing(url: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  const firstLabel = parsed.hostname.toLowerCase().split('.')[0]
+  if (NON_CHINESE_HOST_LABELS.includes(firstLabel)) return false
+  const path = parsed.pathname.toLowerCase()
+  if (NON_CHINESE_PATH_PREFIXES.some((p) => path.startsWith(p))) return false
+  return true
+}
+
+/**
  * Is this URL plausibly a single car-detail/listing page (vs. a forum thread,
  * article, or search-results page)? Conservative: rejects only clearly-bad
  * shapes so we don't drop real listings we haven't catalogued.
@@ -101,6 +141,8 @@ export function isListingUrl(url: string): boolean {
     return false
   }
   const path = parsed.pathname.toLowerCase()
+  // Reject site homepages / section roots — not a single car.
+  if (path === '' || path === '/') return false
   if (NON_LISTING_PATTERNS.some((p) => path.includes(p))) return false
   for (const key of parsed.searchParams.keys()) {
     if ((SEARCH_QUERY_KEYS as readonly string[]).includes(key.toLowerCase())) return false
@@ -169,8 +211,9 @@ export async function searchListings(
 
   return results
     .filter((r): r is TavilyResult & { url: string } => typeof r.url === 'string' && r.url.length > 0)
-    // Keep only plausible car-detail pages — skip forum/article/search results.
-    .filter((r) => isListingUrl(r.url))
+    // Keep only plausible car-detail pages on the Chinese marketplaces —
+    // skip forum/article/search results and English/export mirrors.
+    .filter((r) => isListingUrl(r.url) && isChineseListing(r.url))
     .map((r) => ({
       url: r.url,
       title: r.title ?? '',

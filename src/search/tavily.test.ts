@@ -1,4 +1,11 @@
-import { buildQuery, searchListings, isListingUrl, TavilyNotConfiguredError, SEARCH_DOMAINS } from './tavily'
+import {
+  buildQuery,
+  searchListings,
+  isListingUrl,
+  isChineseListing,
+  TavilyNotConfiguredError,
+  SEARCH_DOMAINS,
+} from './tavily'
 import type { SearchTarget } from './searchTarget'
 
 const target = (over: Partial<SearchTarget> = {}): SearchTarget => ({
@@ -22,6 +29,22 @@ describe('buildQuery', () => {
     const q = buildQuery(target())
     expect(q).not.toContain('undefined')
   })
+
+  it('prefers the Chinese make/model and drops the English bias when resolved', () => {
+    const q = buildQuery(target({ make: 'BMW', model: 'X5', makeZh: '宝马', modelZh: 'X5' }))
+    expect(q).toContain('宝马')
+    expect(q).toContain('X5')
+    expect(q).toContain('二手车')
+    expect(q).not.toContain('BMW') // English make replaced by Chinese
+    expect(q).not.toContain('used car') // stay Chinese so Tavily ranks CN sites
+  })
+
+  it('falls back to English make/model with the bilingual bias when unresolved', () => {
+    const q = buildQuery(target({ make: 'BMW', model: 'X5' }))
+    expect(q).toContain('BMW')
+    expect(q).toContain('used car')
+    expect(q).toContain('二手车')
+  })
 })
 
 describe('isListingUrl', () => {
@@ -32,11 +55,18 @@ describe('isListingUrl', () => {
     expect(isListingUrl('https://pcm.che168.com/cardetail/index?infoid=52341987')).toBe(true)
   })
 
-  it('rejects forum / UGC / editorial pages', () => {
+  it('rejects forum / UGC / editorial / profile pages', () => {
     expect(isListingUrl('https://www.dongchedi.com/tag/ugc/11215344')).toBe(false)
+    expect(isListingUrl('https://www.dongchedi.com/tag/pgc/12580117')).toBe(false)
     expect(isListingUrl('https://www.dongchedi.com/article/7398')).toBe(false)
     expect(isListingUrl('https://www.dongchedi.com/video/7398')).toBe(false)
     expect(isListingUrl('https://www.dongchedi.com/community/abc')).toBe(false)
+    expect(isListingUrl('https://www.dongchedi.com/user/582085244116201')).toBe(false)
+  })
+
+  it('rejects site homepages / section roots', () => {
+    expect(isListingUrl('https://www.guazi.com')).toBe(false)
+    expect(isListingUrl('https://www.guazi.com/')).toBe(false)
   })
 
   it('rejects search / filter result pages', () => {
@@ -46,6 +76,24 @@ describe('isListingUrl', () => {
 
   it('rejects malformed URLs', () => {
     expect(isListingUrl('not a url')).toBe(false)
+  })
+})
+
+describe('isChineseListing', () => {
+  it('accepts Chinese marketplace hosts', () => {
+    expect(isChineseListing('https://www.guazi.com/bj/12345x.htm')).toBe(true)
+    expect(isChineseListing('https://www.dongchedi.com/usedcar/456')).toBe(true)
+    expect(isChineseListing('https://pcm.che168.com/cardetail/index?infoid=52341987')).toBe(true)
+  })
+
+  it('rejects English / export mirror hosts and paths', () => {
+    expect(isChineseListing('https://en.guazi.com/car/123')).toBe(false)
+    expect(isChineseListing('https://global.che168.com/detail/52341987')).toBe(false)
+    expect(isChineseListing('https://www.che168.com/en/detail/52341987')).toBe(false)
+  })
+
+  it('rejects malformed URLs', () => {
+    expect(isChineseListing('not a url')).toBe(false)
   })
 })
 
@@ -83,13 +131,13 @@ describe('searchListings', () => {
   it('maps results and infers the source from the URL host', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
       results: [
-        { url: 'https://en.guazi.com/car/123', title: 'Toyota Wildlander', content: 'snippet a' },
+        { url: 'https://www.guazi.com/bj/123x.htm', title: 'Toyota Wildlander', content: 'snippet a' },
         { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander 2022', content: 'snippet b' },
       ],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(2)
-    expect(hits[0]).toMatchObject({ url: 'https://en.guazi.com/car/123', source: 'guazi', snippet: 'snippet a' })
+    expect(hits[0]).toMatchObject({ url: 'https://www.guazi.com/bj/123x.htm', source: 'guazi', snippet: 'snippet a' })
     expect(hits[1].source).toBe('dongchedi')
   })
 
@@ -108,11 +156,11 @@ describe('searchListings', () => {
 
   it('drops results without a URL', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
-      results: [{ title: 'no url', content: 'x' }, { url: 'https://en.guazi.com/car/9' }],
+      results: [{ title: 'no url', content: 'x' }, { url: 'https://www.guazi.com/bj/9x.htm' }],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(1)
-    expect(hits[0].url).toBe('https://en.guazi.com/car/9')
+    expect(hits[0].url).toBe('https://www.guazi.com/bj/9x.htm')
   })
 
   it('throws on a non-OK response', async () => {
