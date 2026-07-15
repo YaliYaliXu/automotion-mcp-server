@@ -1,4 +1,5 @@
 import type { SearchTarget } from './searchTarget'
+import { isBlockedUrl } from './blockedDomains'
 
 /**
  * Step 2 of the external-search pipeline: web search via Tavily, scoped to the
@@ -12,8 +13,12 @@ import type { SearchTarget } from './searchTarget'
 
 const TAVILY_ENDPOINT = 'https://api.tavily.com/search'
 
-/** Marketplaces we search. Tavily `include_domains` matches subdomains too. */
-export const SEARCH_DOMAINS = ['guazi.com', 'dongchedi.com', 'che168.com', 'yutangkeji.com'] as const
+/**
+ * Marketplaces we search. Tavily `include_domains` matches subdomains too.
+ * Sites we deliberately exclude (e.g. guazi.com) live in `blockedDomains.ts`
+ * so both the Tavily filter and the carstat mapper drop them uniformly.
+ */
+export const SEARCH_DOMAINS = ['dongchedi.com', 'che168.com', 'yutangkeji.com'] as const
 
 export interface ListingHit {
   url: string
@@ -212,8 +217,9 @@ export async function searchListings(
   return results
     .filter((r): r is TavilyResult & { url: string } => typeof r.url === 'string' && r.url.length > 0)
     // Keep only plausible car-detail pages on the Chinese marketplaces —
-    // skip forum/article/search results and English/export mirrors.
-    .filter((r) => isListingUrl(r.url) && isChineseListing(r.url))
+    // skip forum/article/search results, English/export mirrors, and any
+    // sites on the shared blocklist (e.g. guazi.com).
+    .filter((r) => isListingUrl(r.url) && isChineseListing(r.url) && !isBlockedUrl(r.url))
     .map((r) => ({
       url: r.url,
       title: r.title ?? '',

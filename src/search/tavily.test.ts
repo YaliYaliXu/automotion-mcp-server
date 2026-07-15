@@ -131,14 +131,26 @@ describe('searchListings', () => {
   it('maps results and infers the source from the URL host', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
       results: [
-        { url: 'https://www.guazi.com/bj/123x.htm', title: 'Toyota Wildlander', content: 'snippet a' },
+        { url: 'https://www.che168.com/dealer/12/345678.html', title: 'Toyota Wildlander', content: 'snippet a' },
         { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander 2022', content: 'snippet b' },
       ],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(2)
-    expect(hits[0]).toMatchObject({ url: 'https://www.guazi.com/bj/123x.htm', source: 'guazi', snippet: 'snippet a' })
+    expect(hits[0]).toMatchObject({ url: 'https://www.che168.com/dealer/12/345678.html', source: 'che168', snippet: 'snippet a' })
     expect(hits[1].source).toBe('dongchedi')
+  })
+
+  it('drops blocked-domain results (e.g. guazi.com)', async () => {
+    fetchSpy.mockResolvedValueOnce(okResponse({
+      results: [
+        { url: 'https://www.guazi.com/bj/12345x.htm', title: 'guazi listing', content: 'x' },
+        { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander', content: 'ok' },
+      ],
+    }))
+    const hits = await searchListings(target())
+    expect(hits).toHaveLength(1)
+    expect(hits[0].url).toBe('https://www.dongchedi.com/usedcar/456')
   })
 
   it('drops forum and search-result URLs, keeping detail pages', async () => {
@@ -156,11 +168,11 @@ describe('searchListings', () => {
 
   it('drops results without a URL', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
-      results: [{ title: 'no url', content: 'x' }, { url: 'https://www.guazi.com/bj/9x.htm' }],
+      results: [{ title: 'no url', content: 'x' }, { url: 'https://www.dongchedi.com/usedcar/9x' }],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(1)
-    expect(hits[0].url).toBe('https://www.guazi.com/bj/9x.htm')
+    expect(hits[0].url).toBe('https://www.dongchedi.com/usedcar/9x')
   })
 
   it('throws on a non-OK response', async () => {
