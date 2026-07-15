@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import OpenAI from 'openai'
 import { parseSearchTarget, type SearchTarget } from './searchTarget'
 import { searchListings, type ListingHit } from './tavily'
+import { searchCarstat } from './carstat'
 import { fetchPage, extractCar } from './extract'
 import { scoreCar } from './score'
 import { translateCar, type CarTranslation } from '../translate/deepseek'
@@ -214,22 +215,36 @@ export async function runExternalSearch(
     }
   }
 
-  // 2. Web search scoped to the marketplaces.
-  const hits = await searchListings(target)
-  if (hits.length === 0) {
-    return { status: 'no_results', target, cars: [], fromCache: false }
+  // 2. Fetch cars. Primary: carstat.dev (structured JSON, dongchedi+che168,
+  //    multilingual titles included → no fetch/extract/translate needed).
+  //    Fallback: Tavily → fetchPage → extractCar → translateCar, used only
+  //    when carstat returns nothing or CARSTAT_API_KEY is unset.
+  let cars: ExtractedCar[] = []
+  let needsTranslation = true // Tavily-extracted cars need DeepSeek; carstat cars don't.
+
+  if (process.env.CARSTAT_API_KEY) {
+    try {
+      cars = await searchCarstat(target, { maxResults: maxListings })
+      if (cars.length > 0) needsTranslation = false
+    } catch (err) {
+      console.error('[carstat] search failed, falling back to Tavily:', err)
+    }
   }
 
-  // 3. Fetch + extract (parallel, best-effort), then dedupe by external code.
-  const extracted = (
-    await Promise.all(hits.slice(0, maxListings).map((h) => extractOne(h, locale, model)))
-  ).filter((c): c is ExtractedCar => c !== null)
-
-  const byCode = new Map<string, ExtractedCar>()
-  for (const car of extracted) if (!byCode.has(car.externalCode)) byCode.set(car.externalCode, car)
-  const cars = [...byCode.values()]
   if (cars.length === 0) {
-    return { status: 'no_results', target, cars: [], fromCache: false }
+    const hits = await searchListings(target)
+    if (hits.length === 0) {
+      return { status: 'no_results', target, cars: [], fromCache: false }
+    }
+    const extracted = (
+      await Promise.all(hits.slice(0, maxListings).map((h) => extractOne(h, locale, model)))
+    ).filter((c): c is ExtractedCar => c !== null)
+    const byCode = new Map<string, ExtractedCar>()
+    for (const car of extracted) if (!byCode.has(car.externalCode)) byCode.set(car.externalCode, car)
+    cars = [...byCode.values()]
+    if (cars.length === 0) {
+      return { status: 'no_results', target, cars: [], fromCache: false }
+    }
   }
 
   // 4. Deterministic scoring, ranked best-first. Drop cars that fail the
@@ -243,20 +258,23 @@ export async function runExternalSearch(
     return { status: 'no_results', target, cars: [], fromCache: false }
   }
 
-  // 5. Translate each car into the requested locale (DeepSeek). Fetch the shared
-  //    glossary once and pass it to every car so locked catalog terms stay
-  //    consistent; fetchGlossary swallows its own errors → {} on failure.
-  const glossary = await fetchGlossary(locale)
-  const translations = await Promise.all(
-    scored.map(async ({ car }) => {
-      try {
-        const map = await translateCar(car, [locale], model, glossary)
-        return map[locale]
-      } catch {
-        return undefined // fall back to original values on translation failure
-      }
-    })
-  )
+  // 5. Translate each car into the requested locale (DeepSeek) — ONLY for
+  //    Tavily-extracted cars whose title is raw Chinese HTML text. carstat
+  //    already ships title[locale] so its cars need no LLM translation.
+  let translations: (CarTranslation | undefined)[] = new Array(scored.length).fill(undefined)
+  if (needsTranslation) {
+    const glossary = await fetchGlossary(locale)
+    translations = await Promise.all(
+      scored.map(async ({ car }) => {
+        try {
+          const map = await translateCar(car, [locale], model, glossary)
+          return map[locale]
+        } catch {
+          return undefined // fall back to original values on translation failure
+        }
+      })
+    )
+  }
 
   // 6. Persist cars (+ translations) and cache the ranked result set.
   const toPersist: CarToPersist[] = scored.map(({ car }, i) => ({
