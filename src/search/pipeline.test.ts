@@ -4,6 +4,7 @@ import type { ExtractedCar } from './types'
 
 jest.mock('./searchTarget', () => ({ parseSearchTarget: jest.fn() }))
 jest.mock('./tavily', () => ({ searchListings: jest.fn() }))
+jest.mock('./carstat', () => ({ searchCarstat: jest.fn() }))
 jest.mock('./extract', () => ({ fetchPage: jest.fn(), extractCar: jest.fn() }))
 jest.mock('../translate/deepseek', () => ({ translateCar: jest.fn() }))
 jest.mock('../translate/glossaryClient', () => ({ fetchGlossary: jest.fn() }))
@@ -15,6 +16,7 @@ jest.mock('../backend/persistClient', () => ({
 
 import { parseSearchTarget } from './searchTarget'
 import { searchListings } from './tavily'
+import { searchCarstat } from './carstat'
 import { fetchPage, extractCar } from './extract'
 import { translateCar } from '../translate/deepseek'
 import { fetchGlossary } from '../translate/glossaryClient'
@@ -194,5 +196,71 @@ describe('runExternalSearch', () => {
     mocked(extractCar).mockResolvedValueOnce(extracted())
     await runExternalSearch(messages, 'en', { skipCache: true })
     expect(getCache).not.toHaveBeenCalled()
+  })
+
+  describe('carstat primary path', () => {
+    const ORIGINAL_KEY = process.env.CARSTAT_API_KEY
+    beforeEach(() => {
+      process.env.CARSTAT_API_KEY = 'test-carstat-key'
+    })
+    afterEach(() => {
+      if (ORIGINAL_KEY === undefined) delete process.env.CARSTAT_API_KEY
+      else process.env.CARSTAT_API_KEY = ORIGINAL_KEY
+    })
+
+    it('serves carstat results without calling Tavily / extract / translate', async () => {
+      mocked(parseSearchTarget).mockResolvedValue(parseResult())
+      mocked(searchCarstat).mockResolvedValue([
+        extracted({ externalCode: 'dongchedi:100', source: 'dongchedi', name: 'BMW X5 2022', sourceUrl: 'https://dongchedi.com/usedcar/100' }),
+      ])
+      const res = await runExternalSearch(messages, 'en')
+      expect(res.status).toBe('ok')
+      expect(res.cars).toHaveLength(1)
+      expect(res.cars[0].externalCode).toBe('dongchedi:100')
+      expect(res.cars[0].name).toBe('BMW X5 2022') // uses carstat's pre-localized title
+      expect(searchListings).not.toHaveBeenCalled()
+      expect(fetchPage).not.toHaveBeenCalled()
+      expect(extractCar).not.toHaveBeenCalled()
+      expect(translateCar).not.toHaveBeenCalled()
+      expect(fetchGlossary).not.toHaveBeenCalled()
+    })
+
+    it('falls back to Tavily+extract when carstat throws', async () => {
+      mocked(parseSearchTarget).mockResolvedValue(parseResult())
+      mocked(searchCarstat).mockRejectedValue(new Error('carstat down'))
+      mocked(searchListings).mockResolvedValue([
+        { url: 'https://en.guazi.com/car/1', title: 't', snippet: '', source: 'guazi' },
+      ])
+      mocked(extractCar).mockResolvedValueOnce(extracted())
+      const res = await runExternalSearch(messages, 'en')
+      expect(res.status).toBe('ok')
+      expect(res.cars).toHaveLength(1)
+      expect(searchListings).toHaveBeenCalled()
+      expect(translateCar).toHaveBeenCalled() // Tavily path DOES translate
+    })
+
+    it('falls back to Tavily when carstat returns an empty result set', async () => {
+      mocked(parseSearchTarget).mockResolvedValue(parseResult())
+      mocked(searchCarstat).mockResolvedValue([])
+      mocked(searchListings).mockResolvedValue([
+        { url: 'https://en.guazi.com/car/1', title: 't', snippet: '', source: 'guazi' },
+      ])
+      mocked(extractCar).mockResolvedValueOnce(extracted())
+      const res = await runExternalSearch(messages, 'en')
+      expect(res.status).toBe('ok')
+      expect(searchListings).toHaveBeenCalled()
+    })
+
+    it('skips carstat entirely when CARSTAT_API_KEY is unset', async () => {
+      delete process.env.CARSTAT_API_KEY
+      mocked(parseSearchTarget).mockResolvedValue(parseResult())
+      mocked(searchListings).mockResolvedValue([
+        { url: 'https://en.guazi.com/car/1', title: 't', snippet: '', source: 'guazi' },
+      ])
+      mocked(extractCar).mockResolvedValueOnce(extracted())
+      await runExternalSearch(messages, 'en')
+      expect(searchCarstat).not.toHaveBeenCalled()
+      expect(searchListings).toHaveBeenCalled()
+    })
   })
 })
