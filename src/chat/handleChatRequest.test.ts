@@ -29,7 +29,7 @@ describe('handleChatRequest', () => {
     jest.clearAllMocks()
     process.env.TAVILY_API_KEY = 'tvly-test'
     delete process.env.EXTERNAL_SEARCH_ENABLED
-    mocked(resolveSearchIds).mockResolvedValue({ brand_id: 10, model_id: 20 })
+    mocked(resolveSearchIds).mockResolvedValue({ brand_id: 10, model_id: 20, model_ids: [20, 21, 22] })
     mocked(runExternalSearch).mockResolvedValue(pipelineOk([card()]))
   })
   afterEach(() => {
@@ -51,7 +51,7 @@ describe('handleChatRequest', () => {
   it('resolves filters and runs external search when the assistant searches', async () => {
     mocked(chat).mockResolvedValue({ reply: 'Found cars!', searchArgs: { brand_name: 'Toyota', model_name: 'Wildlander' } })
     const res = await handleChatRequest(messages, 'en')
-    expect(res.filters).toMatchObject({ brand_name: 'Toyota', brand_id: 10, model_id: 20 })
+    expect(res.filters).toMatchObject({ brand_name: 'Toyota', brand_id: 10, model_id: 20, model_ids: [20, 21, 22] })
     expect(res.cars).toHaveLength(1)
     expect(res.cars[0].externalCode).toBe('guazi:1')
     expect(runExternalSearch).toHaveBeenCalledWith(messages, 'en', { model: undefined })
