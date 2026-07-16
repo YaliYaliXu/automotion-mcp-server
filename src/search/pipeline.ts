@@ -29,15 +29,13 @@ import {
  * NOT search — it returns `need_more_info` with the next slot to ask for.
  */
 
-/** How many cars to display per search (final result-set cap). */
-const MAX_LISTINGS = 8
-
 /**
  * How many raw carstat cars to pull before scoring. carstat returns 51 rows
  * per page for a free-text query and ranks by its own relevance; for a query
  * like "BMW X5" the top 8 are almost entirely other BMW models (3er/5er/X1),
  * with real X5s at positions 20-50. Fetching the full page and gating in-app
- * is the only way to surface the specific model the user asked for.
+ * is the only way to surface the specific model the user asked for. After
+ * the gate we return everything that matches — no display cap.
  */
 const CARSTAT_FETCH_LIMIT = 50
 
@@ -83,8 +81,6 @@ export interface PipelineResult {
 export interface PipelineOptions {
   /** Chat model for parse/extract (translation is always DeepSeek). */
   model?: string
-  /** Max listings to fetch+extract (defaults to {@link MAX_LISTINGS}). */
-  maxListings?: number
   /** Skip the cache read (always run live). */
   skipCache?: boolean
 }
@@ -204,7 +200,7 @@ export async function runExternalSearch(
   locale: string,
   opts: PipelineOptions = {}
 ): Promise<PipelineResult> {
-  const { model, maxListings = MAX_LISTINGS, skipCache = false } = opts
+  const { model, skipCache = false } = opts
 
   // 1. Parse the conversation into a structured, dictionary-resolved target.
   const parsed = await parseSearchTarget(messages, locale, model)
@@ -265,18 +261,18 @@ export async function runExternalSearch(
 
   // 4. Deterministic scoring, ranked best-first. Drop cars that fail the
   //    make/model hard gate (e.g. a Benz surfacing for a BMW query) so the
-  //    user never sees off-brand results — even labeled "Related".
-  const scoredAll = cars
+  //    user never sees off-brand results — even labeled "Related". Show
+  //    ALL matches — the score gate already filters to real hits, and
+  //    every car is free structured JSON (no per-car LLM cost like the old
+  //    Tavily pipeline), so there's no reason to cap the display list.
+  const scored = cars
     .map((car) => ({ car, scoring: scoreCar(target, car) }))
     .filter(({ scoring }) => scoring.gatePassed)
     .sort((a, b) => b.scoring.score - a.scoring.score)
-  console.log(`[carstat] ${scoredAll.length}/${cars.length} passed make/model gate`)
-  if (scoredAll.length === 0) {
+  console.log(`[carstat] ${scored.length}/${cars.length} passed make/model gate`)
+  if (scored.length === 0) {
     return { status: 'no_results', target, cars: [], fromCache: false }
   }
-  // Truncate for display AFTER scoring, so real matches deep in carstat's
-  // relevance ranking still make it into the final N.
-  const scored = scoredAll.slice(0, maxListings)
 
   // 5. Translate each car into the requested locale (DeepSeek) — ONLY for
   //    Tavily-extracted cars whose title is raw Chinese HTML text. carstat
