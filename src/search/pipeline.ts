@@ -29,16 +29,6 @@ import {
  * NOT search — it returns `need_more_info` with the next slot to ask for.
  */
 
-/**
- * How many raw carstat cars to pull before scoring. carstat returns 51 rows
- * per page for a free-text query and ranks by its own relevance; for a query
- * like "BMW X5" the top 8 are almost entirely other BMW models (3er/5er/X1),
- * with real X5s at positions 20-50. Fetching the full page and gating in-app
- * is the only way to surface the specific model the user asked for. After
- * the gate we return everything that matches — no display cap.
- */
-const CARSTAT_FETCH_LIMIT = 50
-
 /** A render-ready car for the chat UI, locale-resolved and scored. */
 export interface CarCard {
   externalCode: string
@@ -243,7 +233,10 @@ export async function runExternalSearch(
   // the real X5s — otherwise truncating at fetch drops them.
   let cars: ExtractedCar[]
   try {
-    cars = await searchCarstat(target, { maxResults: CARSTAT_FETCH_LIMIT })
+    // searchCarstat paginates internally (up to 10 pages ≈ 510 raw cars) so
+    // deep matches for specific queries ("BMW X5" — real X5s sparse across
+    // many pages) survive to the gate.
+    cars = await searchCarstat(target)
     console.log(`[carstat] returned ${cars.length} cars for query "${target.make ?? ''} ${target.model ?? ''}"`)
   } catch (err) {
     console.error('[carstat] search failed:', err)
