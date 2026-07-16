@@ -29,8 +29,15 @@ import {
  * NOT search — it returns `need_more_info` with the next slot to ask for.
  */
 
-/** How many ranked listing URLs to fetch+extract per search (cost guard). */
-const MAX_LISTINGS = 8
+/**
+ * How many raw carstat cars to pull before scoring. carstat returns 51 rows
+ * per page for a free-text query and ranks by its own relevance; for a query
+ * like "BMW X5" the top 8 are almost entirely other BMW models (3er/5er/X1),
+ * with real X5s at positions 20-50. Fetching the full page and gating in-app
+ * is the only way to surface the specific model the user asked for. After
+ * the gate we return everything that matches — no display cap.
+ */
+const CARSTAT_FETCH_LIMIT = 50
 
 /** A render-ready car for the chat UI, locale-resolved and scored. */
 export interface CarCard {
@@ -74,8 +81,6 @@ export interface PipelineResult {
 export interface PipelineOptions {
   /** Chat model for parse/extract (translation is always DeepSeek). */
   model?: string
-  /** Max listings to fetch+extract (defaults to {@link MAX_LISTINGS}). */
-  maxListings?: number
   /** Skip the cache read (always run live). */
   skipCache?: boolean
 }
@@ -195,7 +200,7 @@ export async function runExternalSearch(
   locale: string,
   opts: PipelineOptions = {}
 ): Promise<PipelineResult> {
-  const { model, maxListings = MAX_LISTINGS, skipCache = false } = opts
+  const { model, skipCache = false } = opts
 
   // 1. Parse the conversation into a structured, dictionary-resolved target.
   const parsed = await parseSearchTarget(messages, locale, model)
@@ -231,9 +236,14 @@ export async function runExternalSearch(
     return { status: 'no_results', target, cars: [], fromCache: false }
   }
 
+  // NOTE: carstat's /search is a full-text query (only `query=` filters —
+  // brands[]/models[] silently no-op). For "BMW X5" it returns 51 BMWs ranked
+  // by carstat's own relevance, with real X5s often deep in the list (positions
+  // 20-50). We fetch the whole page and let scoreCar's make/model gate pick
+  // the real X5s — otherwise truncating at fetch drops them.
   let cars: ExtractedCar[]
   try {
-    cars = await searchCarstat(target, { maxResults: maxListings })
+    cars = await searchCarstat(target, { maxResults: CARSTAT_FETCH_LIMIT })
     console.log(`[carstat] returned ${cars.length} cars for query "${target.make ?? ''} ${target.model ?? ''}"`)
   } catch (err) {
     console.error('[carstat] search failed:', err)
@@ -251,7 +261,10 @@ export async function runExternalSearch(
 
   // 4. Deterministic scoring, ranked best-first. Drop cars that fail the
   //    make/model hard gate (e.g. a Benz surfacing for a BMW query) so the
-  //    user never sees off-brand results — even labeled "Related".
+  //    user never sees off-brand results — even labeled "Related". Show
+  //    ALL matches — the score gate already filters to real hits, and
+  //    every car is free structured JSON (no per-car LLM cost like the old
+  //    Tavily pipeline), so there's no reason to cap the display list.
   const scored = cars
     .map((car) => ({ car, scoring: scoreCar(target, car) }))
     .filter(({ scoring }) => scoring.gatePassed)
