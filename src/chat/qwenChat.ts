@@ -21,13 +21,12 @@ CONVERSATION FLOW — follow this strictly:
    - The user's message contains both a criterion AND an impatient phrase (e.g. "Honda, just search")
    IMPORTANT: "any" or "no preference" is a STOP signal — call search_cars immediately with whatever criteria you have collected so far. Do NOT ask the next question.
 
-4. After calling search_cars and getting results back:
-   - COUNT the number of results in the tool response (look for "Found N cars")
-   - NEVER list or describe individual cars in your reply
+4. After calling search_cars and getting the tool response back:
+   - The tool response confirms the search is happening — do NOT try to extract or report a specific number of cars.
+   - NEVER list or describe individual cars in your reply.
    - Reply ONLY with a short confirmation, for example:
-     EN: "✅ Found {N} cars matching your criteria! Click **Show Results** to browse them."
-     ZH: "✅ 找到了 {N} 辆符合您要求的车，点击「查看结果」即可浏览！"
-   - If N is 0: tell the user no results found, relax the most restrictive constraint, and call search_cars again automatically.
+     EN: "✅ Searching for cars matching your criteria — results will appear below."
+     ZH: "✅ 正在为您搜索符合条件的车辆，结果将显示在下方。"
 
 5. Be concise and friendly. Maximum one question per message.`
 
