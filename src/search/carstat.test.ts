@@ -180,15 +180,25 @@ describe('searchCarstat', () => {
     else process.env.CARSTAT_API_KEY = ORIGINAL_KEY
   })
 
-  const okResponse = (body: unknown) =>
-    ({ ok: true, status: 200, statusText: 'OK', json: async () => body } as Response)
+  /**
+   * Wraps a body in a fetch Response. Adds meta.current_page=last_page=1 by
+   * default so searchCarstat's pagination loop stops after page 1 in single-
+   * page tests. Multi-page tests override meta explicitly.
+   */
+  const okResponse = (body: Record<string, unknown>) =>
+    ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({ meta: { current_page: 1, last_page: 1 }, ...body }),
+    } as Response)
 
   it('throws CarstatNotConfiguredError when the key is missing', async () => {
     delete process.env.CARSTAT_API_KEY
     await expect(searchCarstat(target())).rejects.toBeInstanceOf(CarstatNotConfiguredError)
   })
 
-  it('sends api_key and query as query-string params to the /search endpoint', async () => {
+  it('sends api_key, query, and page=1 as query-string params to the /search endpoint', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({ data: [] }))
     await searchCarstat(target())
     expect(fetchSpy).toHaveBeenCalledTimes(1)
@@ -196,13 +206,51 @@ describe('searchCarstat', () => {
     expect(url.origin + url.pathname).toBe('https://api.carstat.dev/search')
     expect(url.searchParams.get('api_key')).toBe('test-key')
     expect(url.searchParams.get('query')).toBe('BMW X5')
+    expect(url.searchParams.get('page')).toBe('1')
   })
 
-  it('returns mapped cars capped at maxResults', async () => {
+  it('returns mapped cars capped at maxResults (early exit within a page)', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({ data: [car(), car({ id: 'car-2' }), car({ id: 'car-3' })] }))
     const hits = await searchCarstat(target(), { maxResults: 2 })
     expect(hits).toHaveLength(2)
     expect(hits[0].make).toBe('BMW')
+  })
+
+  it('paginates: keeps fetching pages until last_page is reached', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(okResponse({ data: [car({ id: 'p1a' }), car({ id: 'p1b' })], meta: { current_page: 1, last_page: 3 } }))
+      .mockResolvedValueOnce(okResponse({ data: [car({ id: 'p2a' })], meta: { current_page: 2, last_page: 3 } }))
+      .mockResolvedValueOnce(okResponse({ data: [car({ id: 'p3a' })], meta: { current_page: 3, last_page: 3 } }))
+    const hits = await searchCarstat(target())
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+    expect(hits).toHaveLength(4)
+    // Requested pages 1, 2, 3
+    expect(new URL(fetchSpy.mock.calls[0][0] as string).searchParams.get('page')).toBe('1')
+    expect(new URL(fetchSpy.mock.calls[1][0] as string).searchParams.get('page')).toBe('2')
+    expect(new URL(fetchSpy.mock.calls[2][0] as string).searchParams.get('page')).toBe('3')
+  })
+
+  it('stops early on empty page even if last_page not yet reached', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(okResponse({ data: [car({ id: 'p1' })], meta: { current_page: 1, last_page: 200 } }))
+      .mockResolvedValueOnce(okResponse({ data: [], meta: { current_page: 2, last_page: 200 } }))
+    const hits = await searchCarstat(target())
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(hits).toHaveLength(1)
+  })
+
+  it('caps pagination at maxPages so we do not loop forever', async () => {
+    fetchSpy.mockResolvedValue(okResponse({ data: [car({ id: 'x' })], meta: { current_page: 1, last_page: 200 } }))
+    await searchCarstat(target(), { maxPages: 3 })
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+  })
+
+  it('tolerates later-page failures — returns partial results', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(okResponse({ data: [car({ id: 'p1' })], meta: { current_page: 1, last_page: 5 } }))
+      .mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' } as Response)
+    const hits = await searchCarstat(target())
+    expect(hits).toHaveLength(1)
   })
 
   it('post-filters out cars whose listings are all archived or blocked', async () => {

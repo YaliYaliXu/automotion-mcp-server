@@ -26,8 +26,18 @@ export class CarstatNotConfiguredError extends Error {
 }
 
 export interface CarstatOptions {
-  /** Cap on returned cars after post-filtering (default 8, mirrors pipeline). */
+  /**
+   * Hard cap on returned cars after mapping (safety upper bound). Optional —
+   * paginate() would otherwise consume everything up to {@link maxPages}.
+   */
   maxResults?: number
+  /**
+   * How many carstat pages to fetch sequentially. Each page ~51 cars, so 10
+   * pages ≈ 510 raw cars — enough to surface deep matches for specific
+   * queries like "BMW X5" (where real X5s are sparse, ~3 per 51 rows).
+   * Default 10.
+   */
+  maxPages?: number
 }
 
 /**
@@ -104,6 +114,12 @@ interface CarstatCar {
 }
 interface CarstatResponse {
   data?: CarstatCar[]
+  meta?: {
+    current_page?: number
+    last_page?: number
+    per_page?: number
+    total?: number
+  }
 }
 
 /**
@@ -171,10 +187,15 @@ export function mapCarstatCar(c: CarstatCar, locale: string): ExtractedCar | nul
 }
 
 /**
- * Query carstat and return live, non-blocked cars mapped to ExtractedCar.
+ * Query carstat across multiple pages and return live, non-blocked cars mapped
+ * to ExtractedCar. Sequential pagination — page 1, then 2, then 3, etc. —
+ * stopping when carstat reports we're past the last page or when maxPages is
+ * hit. carstat's /search uses Laravel page-based pagination with
+ * meta.current_page / meta.last_page (not scroll_id).
  *
  * @throws {CarstatNotConfiguredError} when CARSTAT_API_KEY is unset.
- * @throws {Error} on a non-OK HTTP response.
+ * @throws {Error} on a non-OK HTTP response for page 1. Later-page failures
+ *   are tolerated — partial results are returned.
  */
 export async function searchCarstat(
   target: SearchTarget,
@@ -184,23 +205,41 @@ export async function searchCarstat(
   if (!apiKey) throw new CarstatNotConfiguredError()
 
   const query = buildCarstatQuery(target)
-  const url = new URL(CARSTAT_ENDPOINT)
-  url.searchParams.set('api_key', apiKey)
-  url.searchParams.set('query', query)
+  const maxPages = opts.maxPages ?? 10
+  const maxResults = opts.maxResults ?? Infinity
 
-  const response = await fetch(url.toString())
-  if (!response.ok) {
-    throw new Error(`carstat search failed: ${response.status} ${response.statusText}`)
-  }
-  const data = (await response.json()) as CarstatResponse
-  const rows = data.data ?? []
-
-  const max = opts.maxResults ?? 8
   const out: ExtractedCar[] = []
-  for (const row of rows) {
-    const car = mapCarstatCar(row, target.locale)
-    if (car) out.push(car)
-    if (out.length >= max) break
+
+  for (let page = 1; page <= maxPages; page++) {
+    const url = new URL(CARSTAT_ENDPOINT)
+    url.searchParams.set('api_key', apiKey)
+    url.searchParams.set('query', query)
+    url.searchParams.set('page', String(page))
+
+    const response = await fetch(url.toString())
+    if (!response.ok) {
+      if (page === 1) {
+        throw new Error(`carstat search failed: ${response.status} ${response.statusText}`)
+      }
+      // Later-page failure — keep whatever we already collected.
+      break
+    }
+
+    const data = (await response.json()) as CarstatResponse
+    const rows = data.data ?? []
+    if (rows.length === 0) break
+
+    for (const row of rows) {
+      const car = mapCarstatCar(row, target.locale)
+      if (car) out.push(car)
+      if (out.length >= maxResults) return out
+    }
+
+    // Stop if carstat says this was the last page.
+    const cur = data.meta?.current_page
+    const last = data.meta?.last_page
+    if (cur !== undefined && last !== undefined && cur >= last) break
   }
+
   return out
 }
