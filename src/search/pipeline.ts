@@ -215,37 +215,39 @@ export async function runExternalSearch(
     }
   }
 
-  // 2. Fetch cars. Primary: carstat.dev (structured JSON, dongchedi+che168,
-  //    multilingual titles included → no fetch/extract/translate needed).
-  //    Fallback: Tavily → fetchPage → extractCar → translateCar, used only
-  //    when carstat returns nothing or CARSTAT_API_KEY is unset.
-  let cars: ExtractedCar[] = []
-  let needsTranslation = true // Tavily-extracted cars need DeepSeek; carstat cars don't.
+  // 2. Fetch cars from carstat.dev — the ONLY external source during this
+  //    diagnostic phase. Tavily fallback is temporarily disabled so we can
+  //    see standalone whether carstat is producing results (its silent
+  //    success previously left "no cars from web" indistinguishable from
+  //    "Tavily kicked in and returned nothing"). Fallback will be restored
+  //    once carstat is verified working in prod.
+  console.log('[pipeline] runExternalSearch', {
+    make: target.make, model: target.model, locale,
+    hasCarstatKey: !!process.env.CARSTAT_API_KEY,
+  })
 
-  if (process.env.CARSTAT_API_KEY) {
-    try {
-      cars = await searchCarstat(target, { maxResults: maxListings })
-      if (cars.length > 0) needsTranslation = false
-    } catch (err) {
-      console.error('[carstat] search failed, falling back to Tavily:', err)
-    }
+  if (!process.env.CARSTAT_API_KEY) {
+    console.warn('[carstat] CARSTAT_API_KEY not set — external search disabled')
+    return { status: 'no_results', target, cars: [], fromCache: false }
+  }
+
+  let cars: ExtractedCar[]
+  try {
+    cars = await searchCarstat(target, { maxResults: maxListings })
+    console.log(`[carstat] returned ${cars.length} cars for query "${target.make ?? ''} ${target.model ?? ''}"`)
+  } catch (err) {
+    console.error('[carstat] search failed:', err)
+    return { status: 'no_results', target, cars: [], fromCache: false }
   }
 
   if (cars.length === 0) {
-    const hits = await searchListings(target)
-    if (hits.length === 0) {
-      return { status: 'no_results', target, cars: [], fromCache: false }
-    }
-    const extracted = (
-      await Promise.all(hits.slice(0, maxListings).map((h) => extractOne(h, locale, model)))
-    ).filter((c): c is ExtractedCar => c !== null)
-    const byCode = new Map<string, ExtractedCar>()
-    for (const car of extracted) if (!byCode.has(car.externalCode)) byCode.set(car.externalCode, car)
-    cars = [...byCode.values()]
-    if (cars.length === 0) {
-      return { status: 'no_results', target, cars: [], fromCache: false }
-    }
+    console.log('[carstat] no results, returning no_results')
+    return { status: 'no_results', target, cars: [], fromCache: false }
   }
+
+  // carstat titles are pre-localized (title[locale]) and enum fields normalized,
+  // so no DeepSeek translation is needed downstream.
+  const needsTranslation = false
 
   // 4. Deterministic scoring, ranked best-first. Drop cars that fail the
   //    make/model hard gate (e.g. a Benz surfacing for a BMW query) so the
@@ -254,6 +256,7 @@ export async function runExternalSearch(
     .map((car) => ({ car, scoring: scoreCar(target, car) }))
     .filter(({ scoring }) => scoring.gatePassed)
     .sort((a, b) => b.scoring.score - a.scoring.score)
+  console.log(`[carstat] ${scored.length}/${cars.length} passed make/model gate`)
   if (scored.length === 0) {
     return { status: 'no_results', target, cars: [], fromCache: false }
   }
