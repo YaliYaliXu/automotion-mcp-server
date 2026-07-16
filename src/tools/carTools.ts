@@ -1,5 +1,5 @@
 import OpenAI from 'openai'
-import { searchCars, countCars, getBrands, getCarTypes, getModelsForBrand } from '../db/carQueries'
+import { getBrands, getCarTypes, getModelsForBrand } from '../db/carQueries'
 
 export let lastSearchArgs: Record<string, unknown> | null = null
 
@@ -57,15 +57,15 @@ export const toolDefinitions: OpenAI.Chat.ChatCompletionTool[] = [
 export async function executeTool(name: string, args: Record<string, unknown>): Promise<string> {
   switch (name) {
     case 'search_cars': {
+      // Just record the extracted criteria — the actual search runs through
+      // the carstat pipeline in runExternalSearch (handleChatRequest), not
+      // through the local am_cars DB. Reporting a local-DB count here would
+      // mislead: the AI-mode UI no longer renders local inventory, so a
+      // count like "212 cars" would not correspond to anything the user
+      // sees. Return a neutral confirmation instead; qwenChat's prompt
+      // instructs the LLM to reply with a generic "Searching..." message.
       lastSearchArgs = args
-      // Run count query (no LIMIT) to get the true total matching inventory
-      const searchParams = args as Parameters<typeof searchCars>[0]
-      const [, totalCount] = await Promise.all([
-        searchCars({ ...searchParams, limit: 1 }), // lightweight — just validates query
-        countCars(searchParams),
-      ])
-      if (totalCount === 0) return 'No cars found matching those criteria.'
-      return `Found ${totalCount} cars in inventory matching those criteria.`
+      return 'Search criteria captured. Fetching results now.'
     }
     case 'get_brands': {
       const brands = await getBrands()

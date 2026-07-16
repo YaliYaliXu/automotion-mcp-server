@@ -17,9 +17,10 @@ jest.mock('../db/carQueries', () => ({
 import { executeTool } from './carTools'
 
 describe('executeTool', () => {
-  it('search_cars returns a result count', async () => {
+  it('search_cars returns a neutral confirmation (no local-DB count)', async () => {
     const result = await executeTool('search_cars', { car_type: 'SUV' })
-    expect(result).toContain('Found 1 cars')
+    expect(result).toContain('Search criteria captured')
+    expect(result).not.toMatch(/\d+ cars/) // no count reported — the LLM must not display a stale local-DB count
   })
 
   it('get_brands returns brand list', async () => {
