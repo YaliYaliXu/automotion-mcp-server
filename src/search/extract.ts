@@ -150,9 +150,10 @@ function computeContentHash(car: ExtractedCar): string {
   return createHash('md5').update(JSON.stringify(subset)).digest('hex')
 }
 
-/** Fetch a listing page's HTML. Throws on a non-OK response. */
-export async function fetchPage(url: string): Promise<string> {
+/** Fetch a listing page's HTML. Throws on a non-OK response or after `timeoutMs`. */
+export async function fetchPage(url: string, timeoutMs = 10000): Promise<string> {
   const response = await fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       // A browser-like UA reduces trivial bot blocks on public pages.
       'User-Agent':

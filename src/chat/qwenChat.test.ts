@@ -50,6 +50,16 @@ describe('chat()', () => {
     expect(result.searchArgs).toEqual({ car_type: 'SUV', locale: 'en' })
   })
 
+  it('tells the model to extract stated criteria before asking anything', async () => {
+    mockCreate.mockResolvedValueOnce(makeTextResponse('Which model?'))
+    await chat([{ role: 'user', content: 'BMW X5 2022 under $40k, just search' }], 'en')
+    const system = mockCreate.mock.calls[0][0].messages[0]
+    expect(system.role).toBe('system')
+    expect(system.content).toMatch(/READ FIRST/)
+    expect(system.content).toMatch(/Brand AND model/)
+    expect(system.content).not.toMatch(/follow this strictly/)
+  })
+
   it('stops after max iterations', async () => {
     // Always return tool calls — should stop at 6
     mockCreate.mockResolvedValue(makeToolResponse('search_cars', {}))

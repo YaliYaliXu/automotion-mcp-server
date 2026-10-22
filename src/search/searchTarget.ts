@@ -28,6 +28,12 @@ export interface SearchTarget {
   makeZh?: string
   /** Canonical Chinese model name from the dictionary, when resolved. */
   modelZh?: string
+  /** English brand name when the user wrote it in another language (丰田 → "Toyota"). */
+  makeEn?: string
+  /** English model name when the user wrote it in another language (威兰达 → "Wildlander"). */
+  modelEn?: string
+  /** Body type: sedan | suv | hatchback | mpv | van | pickup | coupe | sports | wagon | convertible. */
+  bodyType?: string
   /** Model year (年款), the value scoring matches on. NOT registration year. */
   year?: number
   /** Engine displacement in litres, e.g. 2.0. */
@@ -92,6 +98,13 @@ const EXTRACT_TOOL: OpenAI.Chat.ChatCompletionTool = {
       properties: {
         make: { type: 'string', description: 'Car brand, English or Chinese, e.g. "Toyota" or "丰田".' },
         model: { type: 'string', description: 'Model name, e.g. "Camry", "Wildlander", "凯美瑞".' },
+        make_en: { type: 'string', description: 'English/international brand name if you know it, e.g. 丰田 → "Toyota". Omit if unsure.' },
+        model_en: { type: 'string', description: 'English/international model name if you know it, e.g. 威兰达 → "Wildlander". Omit if unsure.' },
+        body_type: {
+          type: 'string',
+          enum: ['sedan', 'suv', 'hatchback', 'mpv', 'van', 'pickup', 'coupe', 'sports', 'wagon', 'convertible'],
+          description: 'Body type.',
+        },
         year: { type: 'integer', description: 'Model year (年款), e.g. 2022.' },
         displacement: { type: 'number', description: 'Engine displacement in litres, e.g. 2.0.' },
         transmission: { type: 'string', enum: ['AT', 'MT', 'CVT', 'DCT', 'AMT'], description: 'Transmission family.' },
@@ -116,6 +129,9 @@ const EXTRACT_SYSTEM_PROMPT =
 interface RawTarget {
   make?: string
   model?: string
+  make_en?: string
+  model_en?: string
+  body_type?: string
   year?: number
   displacement?: number
   transmission?: string
@@ -134,6 +150,9 @@ function rawToTarget(raw: RawTarget, locale: string): SearchTarget {
   const t: SearchTarget = { locale }
   if (raw.make) t.make = raw.make.trim()
   if (raw.model) t.model = raw.model.trim()
+  if (raw.make_en && raw.make_en.trim() !== t.make) t.makeEn = raw.make_en.trim()
+  if (raw.model_en && raw.model_en.trim() !== t.model) t.modelEn = raw.model_en.trim()
+  if (raw.body_type) t.bodyType = raw.body_type
   if (typeof raw.year === 'number') t.year = raw.year
   if (typeof raw.displacement === 'number') t.displacement = raw.displacement
   if (raw.transmission) t.transmission = raw.transmission
@@ -145,6 +164,34 @@ function rawToTarget(raw: RawTarget, locale: string): SearchTarget {
   if (typeof raw.mileage_max_km === 'number') t.mileageMax = raw.mileage_max_km
   if (raw.location) t.location = raw.location.trim()
   return t
+}
+
+const STRING_FIELDS = [
+  'make', 'model', 'makeZh', 'modelZh', 'makeEn', 'modelEn', 'bodyType',
+  'transmission', 'drivetrain', 'powertrain', 'trim', 'location',
+] as const
+const NUMBER_FIELDS = ['brandId', 'modelId', 'year', 'displacement', 'priceMin', 'priceMax', 'mileageMax'] as const
+
+/**
+ * Rebuild a SearchTarget from untrusted JSON (the target a client echoes back
+ * to /chat/web). Keeps only known fields of the right type.
+ *
+ * @returns null when the input has no make (nothing worth searching).
+ */
+export function sanitizeSearchTarget(input: unknown, locale: string): SearchTarget | null {
+  if (!input || typeof input !== 'object') return null
+  const src = input as Record<string, unknown>
+  const t: SearchTarget = { locale }
+  const out = t as unknown as Record<string, unknown>
+  for (const f of STRING_FIELDS) {
+    const v = src[f]
+    if (typeof v === 'string' && v.trim() !== '') out[f] = v.trim().slice(0, 100)
+  }
+  for (const f of NUMBER_FIELDS) {
+    const v = src[f]
+    if (typeof v === 'number' && Number.isFinite(v)) out[f] = v
+  }
+  return t.make ? t : null
 }
 
 /** True when a SearchTarget field holds a usable value. */

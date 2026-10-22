@@ -1,4 +1,4 @@
-import { scoreCar } from './score'
+import { scoreCar, gradeCar } from './score'
 import type { SearchTarget } from './searchTarget'
 import type { ExtractedCar } from './types'
 
@@ -38,6 +38,31 @@ describe('scoreCar — hard gate', () => {
       baseCar({ make: undefined, model: undefined, name: 'Toyota Wildlander 2.0L CVT 4WD' })
     )
     expect(r.gatePassed).toBe(true)
+  })
+})
+
+describe('scoreCar — gate across spellings', () => {
+  it('passes when the listing uses the Chinese name of an English query', () => {
+    const r = scoreCar(
+      baseTarget({ make: 'BMW', model: 'X5', makeZh: '宝马' }),
+      baseCar({ make: '宝马', model: 'X5', name: '宝马X5 2022款 3.0T' })
+    )
+    expect(r.gatePassed).toBe(true)
+  })
+
+  it('passes when the listing uses the English name of a Chinese query', () => {
+    const r = scoreCar(
+      baseTarget({ make: '丰田', model: '威兰达', makeEn: 'Toyota', modelEn: 'Wildlander' }),
+      baseCar({ make: 'Toyota', model: 'Wildlander' })
+    )
+    expect(r.gatePassed).toBe(true)
+  })
+})
+
+describe('gradeCar', () => {
+  it('grades without the make/model gate', () => {
+    const r = gradeCar(baseTarget({ make: '丰田', model: '凯美瑞', year: 2022 }), baseCar({ modelYear: 2022 }))
+    expect(r).toMatchObject({ gatePassed: true, score: 100, bucket: 'exact' })
   })
 })
 

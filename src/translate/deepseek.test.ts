@@ -6,7 +6,7 @@ jest.mock('openai', () =>
   }))
 )
 
-import { translateCar, needsTranslation, SUPPORTED_LOCALES } from './deepseek'
+import { translateCar, translateCarsBatch, needsTranslation, SUPPORTED_LOCALES } from './deepseek'
 import type { ExtractedCar } from '../search/types'
 
 const car = (over: Partial<ExtractedCar> = {}): ExtractedCar => ({
@@ -115,5 +115,34 @@ describe('translateCar', () => {
     await translateCar(car(), ['en'], undefined, { 自动挡: 'Automatic' })
     const prompt = mockCreate.mock.calls[0][0].messages[1].content as string
     expect(prompt).not.toContain('Authoritative glossary')
+  })
+})
+
+describe('translateCarsBatch', () => {
+  const batchReply = (cars: object[]) => ({
+    choices: [{ message: { tool_calls: [{ function: { name: 'set_batch_translations', arguments: JSON.stringify({ cars }) } }] } }],
+  })
+
+  beforeEach(() => mockCreate.mockReset())
+
+  it('translates many cars with one call per 12, aligned by index', async () => {
+    const cars = Array.from({ length: 13 }, (_, i) => car({ externalCode: `c${i}`, name: `车${i}` }))
+    mockCreate
+      .mockResolvedValueOnce(batchReply(Array.from({ length: 12 }, (_, i) => ({ index: i, name: `Car ${i}` }))))
+      .mockResolvedValueOnce(batchReply([{ index: 12, name: 'Car 12' }]))
+    const out = await translateCarsBatch(cars, 'en')
+    expect(mockCreate).toHaveBeenCalledTimes(2)
+    expect(out).toHaveLength(13)
+    expect(out[0]?.name).toBe('Car 0')
+    expect(out[12]?.name).toBe('Car 12')
+  })
+
+  it('ignores indexes outside the batch and leaves failed batches undefined', async () => {
+    mockCreate.mockResolvedValueOnce(batchReply([{ index: 5, name: 'stray' }, { index: 0, name: 'ok' }]))
+    const out = await translateCarsBatch([car(), car()], 'en')
+    expect(out).toEqual([{ name: 'ok' }, undefined])
+
+    mockCreate.mockRejectedValueOnce(new Error('deepseek down'))
+    expect(await translateCarsBatch([car()], 'en')).toEqual([undefined])
   })
 })

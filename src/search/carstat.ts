@@ -56,7 +56,7 @@ export function buildCarstatQuery(target: SearchTarget): string {
 // scoreCar matches these against target.transmission/drivetrain/powertrain,
 // so the strings MUST equal what the parser stores (AT/MT/CVT/DCT/AMT, etc.).
 
-const TRANSMISSION_MAP: Record<string, string> = {
+export const TRANSMISSION_MAP: Record<string, string> = {
   automatic: 'AT',
   manual: 'MT',
   variator: 'CVT',
@@ -64,7 +64,7 @@ const TRANSMISSION_MAP: Record<string, string> = {
   amt: 'AMT',
 }
 
-const POWERTRAIN_MAP: Record<string, string> = {
+export const POWERTRAIN_MAP: Record<string, string> = {
   gasoline: 'gasoline',
   diesel: 'diesel',
   hybrid: 'hybrid',
@@ -72,7 +72,7 @@ const POWERTRAIN_MAP: Record<string, string> = {
   electric: 'ev',
 }
 
-const DRIVETRAIN_MAP: Record<string, string> = {
+export const DRIVETRAIN_MAP: Record<string, string> = {
   front: 'FWD',
   rear: 'RWD',
   all: 'AWD',
