@@ -88,7 +88,7 @@ function passesGate(target: SearchTarget, car: ExtractedCar): boolean {
   if (target.brandId !== undefined && car.brandId !== undefined) {
     brandOk = target.brandId === car.brandId
   } else {
-    brandOk = fuzzyContains(car.make, target.make) || fuzzyContains(car.name, target.make)
+    brandOk = anyFuzzy([car.make, car.name], [target.make, target.makeZh, target.makeEn])
   }
   if (!brandOk) return false
 
@@ -97,7 +97,12 @@ function passesGate(target: SearchTarget, car: ExtractedCar): boolean {
   if (target.modelId !== undefined && car.modelId !== undefined) {
     return target.modelId === car.modelId
   }
-  return fuzzyContains(car.model, target.model) || fuzzyContains(car.name, target.model)
+  return anyFuzzy([car.model, car.name], [target.model, target.modelZh, target.modelEn])
+}
+
+/** True when any car-side value fuzzy-matches any spelling of the target value. */
+function anyFuzzy(carValues: (string | undefined)[], targetValues: (string | undefined)[]): boolean {
+  return carValues.some((c) => targetValues.some((t) => fuzzyContains(c, t)))
 }
 
 type FieldOutcome = { earned: number; possible: number; unstated: boolean }
@@ -126,7 +131,20 @@ export function scoreCar(
   if (!passesGate(target, car)) {
     return { score: 0, bucket: 'related', unstatedFields: [], gatePassed: false }
   }
+  return gradeCar(target, car, weights, thresholds)
+}
 
+/**
+ * Graded score only, without the make/model gate. For sources that already
+ * enforced make/model by id (the local carstat mirror query), where a
+ * string-level gate would wrongly reject e.g. "宝马" vs "BMW".
+ */
+export function gradeCar(
+  target: SearchTarget,
+  car: ExtractedCar,
+  weights: ScoreWeights = DEFAULT_WEIGHTS,
+  thresholds = DEFAULT_THRESHOLDS
+): ScoreResult {
   const outcomes: Record<string, FieldOutcome> = {}
 
   outcomes.year = scoreEquality(

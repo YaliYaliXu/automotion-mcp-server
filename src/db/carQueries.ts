@@ -310,19 +310,25 @@ export async function resolveSearchIds(
   if (model_name && result.brand_id) {
     // No LIMIT — collect every variant matching the fuzzy name so the display
     // path can filter with IN(...) and match countCars' fan-out.
+    // Rows are per-variant ("2023款 X5 M 4.4T 雷霆版"); order the series that
+    // best matches the asked-for model first ("X5" over "X5 M") and report its
+    // series name as the canonical Chinese model, not a variant title.
     const [rows] = await pool.query(
-      `SELECT m.model_id, m.name
+      `SELECT m.model_id, m.name, bs.name AS series_name
        FROM am_sys_series_model m
        INNER JOIN am_sys_brand_series bs ON m.series_id = bs.series_id
        WHERE bs.brand_id = ?
-         AND (m.name COLLATE utf8mb4_unicode_ci LIKE ? OR m.name_en COLLATE utf8mb4_unicode_ci LIKE ?)`,
-      [result.brand_id, `%${model_name}%`, `%${model_name}%`]
+         AND (m.name COLLATE utf8mb4_unicode_ci LIKE ? OR m.name_en COLLATE utf8mb4_unicode_ci LIKE ?)
+       ORDER BY (bs.name COLLATE utf8mb4_unicode_ci = ? OR bs.name_en COLLATE utf8mb4_unicode_ci = ?) DESC,
+                CHAR_LENGTH(bs.name)`,
+      [result.brand_id, `%${model_name}%`, `%${model_name}%`, model_name, model_name]
     )
-    const modelRows = rows as { model_id: number; name: string }[]
+    const modelRows = rows as { model_id: number; name: string; series_name: string | null }[]
     if (modelRows.length > 0) {
       result.model_id = modelRows[0].model_id
       result.model_ids = modelRows.map((r) => r.model_id)
-      if (modelRows[0].name) result.model_name_zh = modelRows[0].name
+      const zh = modelRows[0].series_name ?? modelRows[0].name
+      if (zh) result.model_name_zh = zh
     }
   }
 

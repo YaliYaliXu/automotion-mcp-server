@@ -119,6 +119,113 @@ function rawToTranslation(raw: RawTranslation): CarTranslation {
   return t
 }
 
+const BATCH_TRANSLATE_TOOL: OpenAI.Chat.ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'set_batch_translations',
+    description:
+      'Return natural, customer-facing translations of each car listing, one entry per input index. ' +
+      'Translate values; do not transliterate brand/model proper nouns unnecessarily.',
+    parameters: {
+      type: 'object',
+      properties: {
+        cars: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              index: { type: 'integer' },
+              name: { type: 'string' },
+              trim_label: { type: 'string' },
+              transmission_label: { type: 'string' },
+              drivetrain_label: { type: 'string' },
+              powertrain_label: { type: 'string' },
+              province_label: { type: 'string' },
+              city_label: { type: 'string' },
+            },
+            required: ['index'],
+          },
+        },
+      },
+      required: ['cars'],
+    },
+  },
+}
+
+/** Cars per batch call: large enough to save round-trips, small enough to keep output fast. */
+const BATCH_SIZE = 12
+
+/**
+ * Translate many cars into ONE locale with one DeepSeek call per
+ * {@link BATCH_SIZE} cars (batches run in parallel). Used by the web tier,
+ * where a search yields dozens of cars and a call per car is too slow.
+ *
+ * @returns translations aligned with `cars`; undefined where a batch failed.
+ */
+export async function translateCarsBatch(
+  cars: ExtractedCar[],
+  locale: string,
+  glossary: Record<string, string> = {}
+): Promise<(CarTranslation | undefined)[]> {
+  const out: (CarTranslation | undefined)[] = new Array(cars.length).fill(undefined)
+  const { client, model: modelName } = getChatClient(TRANSLATION_PROVIDER)
+
+  const batches: number[][] = []
+  for (let i = 0; i < cars.length; i += BATCH_SIZE) {
+    batches.push(cars.slice(i, i + BATCH_SIZE).map((_, j) => i + j))
+  }
+
+  await Promise.all(
+    batches.map(async (indexes) => {
+      const items = indexes
+        .map((index) => ({ index, ...sourceFields(cars[index]) }))
+        .filter((item) => Object.keys(item).length > 1)
+      if (items.length === 0) return
+
+      const hints = relevantGlossary(
+        Object.fromEntries(items.map((it) => [String(it.index), Object.values(it).join(' ')])),
+        glossary
+      )
+      const glossaryBlock =
+        hints.length > 0
+          ? '\n\nAuthoritative glossary — when a source term below appears, you MUST use the given ' +
+            'translation for it verbatim:\n' +
+            hints.map(([s, target]) => `  ${s} → ${target}`).join('\n')
+          : ''
+
+      try {
+        const response = await client.chat.completions.create({
+          model: modelName,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are a professional automotive translator. Translate used-car listing fields accurately ' +
+                'and idiomatically. Call set_batch_translations exactly once, with one entry per input index.',
+            },
+            {
+              role: 'user',
+              content:
+                `Target locale: ${locale}\n\nCars (JSON):\n${JSON.stringify(items)}` + glossaryBlock,
+            },
+          ],
+          tools: [BATCH_TRANSLATE_TOOL],
+          tool_choice: { type: 'function', function: { name: 'set_batch_translations' } },
+        })
+        const args = response.choices[0]?.message?.tool_calls?.[0]?.function?.arguments
+        const parsed = args ? (JSON.parse(args) as { cars?: (RawTranslation & { index?: number })[] }) : {}
+        const allowed = new Set(indexes)
+        for (const raw of parsed.cars ?? []) {
+          if (typeof raw.index === 'number' && allowed.has(raw.index)) out[raw.index] = rawToTranslation(raw)
+        }
+      } catch {
+        // leave this batch untranslated; cards fall back to the original text
+      }
+    })
+  )
+  return out
+}
+
 /** True when the car's current content differs from a stored translation hash. */
 export function needsTranslation(car: ExtractedCar, storedHash?: string): boolean {
   return !storedHash || storedHash !== car.contentHash

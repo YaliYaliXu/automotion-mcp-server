@@ -5,11 +5,18 @@ import {
   isChineseListing,
   TavilyNotConfiguredError,
   SEARCH_DOMAINS,
+  webSearchDomains,
 } from './tavily'
 import type { SearchTarget } from './searchTarget'
 
 const target = (over: Partial<SearchTarget> = {}): SearchTarget => ({
   make: 'Toyota', model: 'Wildlander', locale: 'en', ...over,
+})
+
+describe('buildQuery — brand-prefixed series', () => {
+  it('does not repeat the brand when the Chinese series name carries it', () => {
+    expect(buildQuery(target({ makeZh: '宝马', modelZh: '宝马X5' }))).toBe('宝马X5 二手车')
+  })
 })
 
 describe('buildQuery', () => {
@@ -119,60 +126,83 @@ describe('searchListings', () => {
     await expect(searchListings(target())).rejects.toBeInstanceOf(TavilyNotConfiguredError)
   })
 
-  it('scopes the request to the marketplace domains', async () => {
+  it('scopes the request to non-mirrored marketplaces and excludes mirrored ones', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({ results: [] }))
     await searchListings(target())
     const [, init] = fetchSpy.mock.calls[0]
     const sent = JSON.parse((init as RequestInit).body as string)
     expect(sent.include_domains).toEqual([...SEARCH_DOMAINS])
+    expect(sent.exclude_domains).toEqual(expect.arrayContaining(['dongchedi.com', 'che168.com', 'seekauto.com', 'guazi.com']))
+    expect(sent.include_raw_content).toBeUndefined()
     expect(sent.query).toContain('Toyota')
+  })
+
+  it('honours WEB_SEARCH_DOMAINS but never searches mirrored sites', async () => {
+    process.env.WEB_SEARCH_DOMAINS = 'iautos.cn, che168.com'
+    try {
+      expect(webSearchDomains()).toEqual(['iautos.cn'])
+    } finally {
+      delete process.env.WEB_SEARCH_DOMAINS
+    }
+  })
+
+  it('requests markdown page content when asked and passes it through', async () => {
+    fetchSpy.mockResolvedValueOnce(okResponse({
+      results: [{ url: 'https://m.iautos.cn/hangzhou/all-kaimeirui', title: 't', content: 's', raw_content: '* [car](https://m.iautos.cn/usedcar-1.html)' }],
+    }))
+    const hits = await searchListings(target(), { includeRawContent: true })
+    const sent = JSON.parse((fetchSpy.mock.calls[0][1] as RequestInit).body as string)
+    expect(sent.include_raw_content).toBe('markdown')
+    expect(hits[0].rawContent).toContain('usedcar-1')
   })
 
   it('maps results and infers the source from the URL host', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
       results: [
-        { url: 'https://www.che168.com/dealer/12/345678.html', title: 'Toyota Wildlander', content: 'snippet a' },
-        { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander 2022', content: 'snippet b' },
+        { url: 'https://www.iautos.cn/usedcar-15089966.html', title: 'Toyota Wildlander', content: 'snippet a' },
+        { url: 'https://wh.58.com/ershouche/68177920842631x.shtml', title: 'Toyota Wildlander 2022', content: 'snippet b' },
       ],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(2)
-    expect(hits[0]).toMatchObject({ url: 'https://www.che168.com/dealer/12/345678.html', source: 'che168', snippet: 'snippet a' })
-    expect(hits[1].source).toBe('dongchedi')
+    expect(hits[0]).toMatchObject({ url: 'https://www.iautos.cn/usedcar-15089966.html', source: 'iautos', snippet: 'snippet a' })
+    expect(hits[1].source).toBe('58')
   })
 
-  it('drops blocked-domain results (e.g. guazi.com)', async () => {
+  it('drops blocked (guazi) and mirrored (dongchedi, che168, SeekAuto) results', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
       results: [
         { url: 'https://www.guazi.com/bj/12345x.htm', title: 'guazi listing', content: 'x' },
-        { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander', content: 'ok' },
+        { url: 'https://www.dongchedi.com/usedcar/456', title: 'mirrored', content: 'x' },
+        { url: 'https://m.che168.com/cardetail/index?infoid=58230062', title: 'mirrored', content: 'x' },
+        { url: 'https://inner-api.jytche.com/v2/car/a36f70ed642d532e', title: 'mirrored', content: 'x' },
+        { url: 'https://www.iautos.cn/usedcar-456.html', title: 'Toyota Wildlander', content: 'ok' },
       ],
     }))
     const hits = await searchListings(target())
-    expect(hits).toHaveLength(1)
-    expect(hits[0].url).toBe('https://www.dongchedi.com/usedcar/456')
+    expect(hits.map((h) => h.url)).toEqual(['https://www.iautos.cn/usedcar-456.html'])
   })
 
-  it('drops forum and search-result URLs, keeping detail pages', async () => {
+  it('drops forum and search-result URLs, keeping listing pages', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
       results: [
-        { url: 'https://www.dongchedi.com/tag/ugc/11215344', title: 'forum thread', content: '' },
-        { url: 'https://en.guazi.com/buy?brandId=1198&price=0,2000', title: 'search page', content: '' },
-        { url: 'https://www.dongchedi.com/usedcar/456', title: 'Toyota Wildlander', content: 'ok' },
+        { url: 'https://www.iautos.cn/tag/ugc/11215344', title: 'forum thread', content: '' },
+        { url: 'https://www.taoche.com/buy?brandId=1198&price=0,2000', title: 'search page', content: '' },
+        { url: 'https://www.iautos.cn/usedcar-456.html', title: 'Toyota Wildlander', content: 'ok' },
       ],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(1)
-    expect(hits[0].url).toBe('https://www.dongchedi.com/usedcar/456')
+    expect(hits[0].url).toBe('https://www.iautos.cn/usedcar-456.html')
   })
 
   it('drops results without a URL', async () => {
     fetchSpy.mockResolvedValueOnce(okResponse({
-      results: [{ title: 'no url', content: 'x' }, { url: 'https://www.dongchedi.com/usedcar/9x' }],
+      results: [{ title: 'no url', content: 'x' }, { url: 'https://www.iautos.cn/usedcar-9.html' }],
     }))
     const hits = await searchListings(target())
     expect(hits).toHaveLength(1)
-    expect(hits[0].url).toBe('https://www.dongchedi.com/usedcar/9x')
+    expect(hits[0].url).toBe('https://www.iautos.cn/usedcar-9.html')
   })
 
   it('throws on a non-OK response', async () => {

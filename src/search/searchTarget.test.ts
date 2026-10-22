@@ -11,7 +11,7 @@ jest.mock('../db/carQueries', () => ({
   resolveSearchIds: (...args: unknown[]) => mockResolveSearchIds(...args),
 }))
 
-import { parseSearchTarget } from './searchTarget'
+import { parseSearchTarget, sanitizeSearchTarget } from './searchTarget'
 
 /** Build an OpenAI-style response that calls set_search_target with `args`. */
 const makeExtraction = (args: object) => ({
@@ -45,6 +45,19 @@ describe('parseSearchTarget', () => {
       trim: 'Luxury Plus Edition', priceMax: 30000, mileageMax: 50000,
       location: 'Shanghai', locale: 'en',
     })
+  })
+
+  it('keeps English spellings and body type for the mirror lookup', async () => {
+    mockCreate.mockResolvedValueOnce(makeExtraction({ make: '丰田', model: '威兰达', make_en: 'Toyota', model_en: 'Wildlander', body_type: 'suv' }))
+    const { target } = await parseSearchTarget([{ role: 'user', content: '丰田威兰达' }], 'zh')
+    expect(target).toMatchObject({ make: '丰田', model: '威兰达', makeEn: 'Toyota', modelEn: 'Wildlander', bodyType: 'suv' })
+  })
+
+  it('drops English spellings that just repeat the original', async () => {
+    mockCreate.mockResolvedValueOnce(makeExtraction({ make: 'Toyota', model: 'Camry', make_en: 'Toyota', model_en: 'Camry' }))
+    const { target } = await parseSearchTarget([{ role: 'user', content: 'Toyota Camry' }], 'en')
+    expect(target.makeEn).toBeUndefined()
+    expect(target.modelEn).toBeUndefined()
   })
 
   it('resolves make/model against the dictionary', async () => {
@@ -94,5 +107,21 @@ describe('parseSearchTarget', () => {
     const result = await parseSearchTarget([{ role: 'user', content: 'hi' }], 'en')
     expect(result.target).toEqual({ locale: 'en' })
     expect(result.ready).toBe(false)
+  })
+})
+
+describe('sanitizeSearchTarget', () => {
+  it('keeps only known, well-typed fields and forces the request locale', () => {
+    const t = sanitizeSearchTarget(
+      { make: ' BMW ', model: 'X5', year: 2022, priceMax: '20000', locale: 'ru', evil: 'x', makeZh: 42 },
+      'en'
+    )
+    expect(t).toEqual({ make: 'BMW', model: 'X5', year: 2022, locale: 'en' })
+  })
+
+  it('returns null without a make or for non-objects', () => {
+    expect(sanitizeSearchTarget({ model: 'X5' }, 'en')).toBeNull()
+    expect(sanitizeSearchTarget('BMW', 'en')).toBeNull()
+    expect(sanitizeSearchTarget(null, 'en')).toBeNull()
   })
 })

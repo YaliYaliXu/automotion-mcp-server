@@ -1,38 +1,64 @@
 import type { SearchTarget } from './searchTarget'
-import { isBlockedUrl } from './blockedDomains'
+import { BLOCKED_DOMAINS, MIRRORED_DOMAINS, isBlockedUrl, isMirroredUrl } from './blockedDomains'
 
 /**
- * Step 2 of the external-search pipeline: web search via Tavily, scoped to the
- * target marketplaces. Returns ranked listing URLs that step 3 (extraction)
- * then fetches and parses.
+ * Web tier of the AI search: Tavily, scoped to Chinese used-car marketplaces
+ * that are NOT in the local carstat mirror. Returns ranked listing URLs that
+ * extraction then fetches and parses.
  *
  * This module does NOT scrape — it asks Tavily for ranked result URLs only.
  * Requires TAVILY_API_KEY; without it, {@link searchListings} throws
- * {@link TavilyNotConfiguredError} so the pipeline can route the user to Support.
+ * {@link TavilyNotConfiguredError}.
  */
 
 const TAVILY_ENDPOINT = 'https://api.tavily.com/search'
 
 /**
- * Marketplaces we search. Tavily `include_domains` matches subdomains too.
- * Sites we deliberately exclude (e.g. guazi.com) live in `blockedDomains.ts`
- * so both the Tavily filter and the carstat mapper drop them uniformly.
+ * Marketplaces the web tier searches. Tavily `include_domains` matches
+ * subdomains too (bj.58.com, m.xin.com, ...). Mirrored sites (dongchedi,
+ * che168, SeekAuto) and blocked sites (guazi) live in `blockedDomains.ts` and
+ * are excluded both in the Tavily request and when filtering results.
+ * Override with WEB_SEARCH_DOMAINS (comma-separated).
  */
-export const SEARCH_DOMAINS = ['dongchedi.com', 'che168.com', 'yutangkeji.com'] as const
+export const SEARCH_DOMAINS = [
+  'taoche.com', // 淘车 (Yiche)
+  'xin.com', // 优信二手车
+  'renrenche.com', // 人人车
+  '58.com', // 58同城二手车
+  'iautos.cn', // 第一车网
+  'hx2car.com', // 华夏二手车
+  '273.cn', // 273二手车
+] as const
+
+/** Domains from WEB_SEARCH_DOMAINS, else {@link SEARCH_DOMAINS}; mirrored/blocked sites are always dropped. */
+export function webSearchDomains(): string[] {
+  const fromEnv = (process.env.WEB_SEARCH_DOMAINS ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean)
+  const domains = fromEnv.length > 0 ? fromEnv : [...SEARCH_DOMAINS]
+  return domains.filter((d) => !isMirroredUrl(`https://${d}`) && !isBlockedUrl(`https://${d}`))
+}
 
 export interface ListingHit {
   url: string
   title: string
   snippet: string
-  /** Origin marketplace inferred from the URL host (e.g. "guazi", "dongchedi"). */
+  /** Origin marketplace inferred from the URL host (e.g. "iautos", "58"). */
   source: string
+  /** Page content as markdown (links preserved), when requested via `includeRawContent`. */
+  rawContent?: string
 }
 
 export interface TavilyOptions {
   maxResults?: number
   searchDepth?: 'basic' | 'advanced'
-  /** Override domains (defaults to {@link SEARCH_DOMAINS}). */
+  /** Override domains (defaults to {@link webSearchDomains}). */
   includeDomains?: readonly string[]
+  /** Abort the Tavily request after this many ms. Default 15000. */
+  timeoutMs?: number
+  /** Ask Tavily for each page's content (markdown), so we needn't fetch pages ourselves. */
+  includeRawContent?: boolean
 }
 
 export class TavilyNotConfiguredError extends Error {
@@ -56,7 +82,8 @@ export function buildQuery(target: SearchTarget): string {
   const usingChinese = Boolean(target.makeZh || target.modelZh)
 
   const parts: string[] = []
-  if (make) parts.push(make)
+  // Series names are often brand-prefixed ("宝马X5"); don't repeat the brand.
+  if (make && !(model && model.startsWith(make))) parts.push(make)
   if (model) parts.push(model)
   if (target.year) parts.push(String(target.year))
   if (target.displacement) parts.push(`${target.displacement}L`)
@@ -163,8 +190,8 @@ function sourceFromUrl(url: string): string {
   } catch {
     return 'unknown'
   }
-  for (const d of SEARCH_DOMAINS) {
-    const bare = d.replace(/\.[a-z]+$/, '') // "guazi.com" → "guazi"
+  for (const d of webSearchDomains()) {
+    const bare = d.replace(/\.[a-z]+$/, '') // "taoche.com" → "taoche"
     if (host.includes(bare)) return bare
   }
   return host.replace(/^www\./, '')
@@ -174,6 +201,7 @@ interface TavilyResult {
   title?: string
   url?: string
   content?: string
+  raw_content?: string | null
 }
 
 interface TavilyResponse {
@@ -197,14 +225,17 @@ export async function searchListings(
     api_key: apiKey,
     query: buildQuery(target),
     search_depth: opts.searchDepth ?? 'advanced',
-    include_domains: [...(opts.includeDomains ?? SEARCH_DOMAINS)],
+    include_domains: [...(opts.includeDomains ?? webSearchDomains())],
+    exclude_domains: [...MIRRORED_DOMAINS, ...BLOCKED_DOMAINS],
     max_results: opts.maxResults ?? 10,
+    ...(opts.includeRawContent ? { include_raw_content: 'markdown' } : {}),
   }
 
   const response = await fetch(TAVILY_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 15000),
   })
 
   if (!response.ok) {
@@ -217,13 +248,17 @@ export async function searchListings(
   return results
     .filter((r): r is TavilyResult & { url: string } => typeof r.url === 'string' && r.url.length > 0)
     // Keep only plausible car-detail pages on the Chinese marketplaces —
-    // skip forum/article/search results, English/export mirrors, and any
-    // sites on the shared blocklist (e.g. guazi.com).
-    .filter((r) => isListingUrl(r.url) && isChineseListing(r.url) && !isBlockedUrl(r.url))
+    // skip forum/article/search results, English/export mirrors, blocked
+    // sites (guazi) and sites the local mirror already covers.
+    .filter(
+      (r) =>
+        isListingUrl(r.url) && isChineseListing(r.url) && !isBlockedUrl(r.url) && !isMirroredUrl(r.url)
+    )
     .map((r) => ({
       url: r.url,
       title: r.title ?? '',
       snippet: r.content ?? '',
       source: sourceFromUrl(r.url),
+      ...(r.raw_content ? { rawContent: r.raw_content } : {}),
     }))
 }

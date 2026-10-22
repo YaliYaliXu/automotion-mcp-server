@@ -8,7 +8,9 @@ export const toolDefinitions: OpenAI.Chat.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'search_cars',
-      description: 'Search the car inventory. Use when you have enough context about what the user wants.',
+      description:
+        'Search inventory. Call as soon as brand AND model are known, or the user wants results now ' +
+        '("just search", "any", "直接搜"). Include every criterion already stated. Do not wait for body type, mileage, or budget.',
       parameters: {
         type: 'object',
         properties: {
@@ -58,12 +60,13 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
   switch (name) {
     case 'search_cars': {
       // Just record the extracted criteria — the actual search runs through
-      // the carstat pipeline in runExternalSearch (handleChatRequest), not
-      // through the local am_cars DB. Reporting a local-DB count here would
-      // mislead: the AI-mode UI no longer renders local inventory, so a
-      // count like "212 cars" would not correspond to anything the user
-      // sees. Return a neutral confirmation instead; qwenChat's prompt
-      // instructs the LLM to reply with a generic "Searching..." message.
+      // the search pipeline in runExternalSearch (handleChatRequest: carstat
+      // mirror first, then the web tier), not through am_cars. Reporting an
+      // am_cars count here would mislead: the AI-mode UI doesn't render that
+      // inventory, so a count like "212 cars" would not correspond to
+      // anything the user sees. Return a neutral confirmation instead;
+      // qwenChat's prompt instructs the LLM to reply with a generic
+      // "Searching..." message.
       lastSearchArgs = args
       return 'Search criteria captured. Fetching results now.'
     }
